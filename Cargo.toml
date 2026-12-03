@@ -22,7 +22,7 @@ lastdrop-win = { path = "crates/win" }
 
 # UI: Slint with the software renderer only and the fluent style (ADR 0001). No GPU renderer is
 # compiled in. Feature set from the spike's `r-software` build.
-slint = { version = "=1.18.1", default-features = false, features = [
+slint = { version = "=1.19.1", default-features = false, features = [
   "std",
   "compat-1-2",
   "backend-winit",
