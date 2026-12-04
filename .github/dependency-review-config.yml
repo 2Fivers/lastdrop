@@ -37,6 +37,13 @@ allow-dependencies-licenses:
   - pkg:cargo/i-slint-core
   - pkg:cargo/i-slint-core-macros
   - pkg:cargo/i-slint-renderer-software
+  # Same licence, but only listed in Cargo.lock, never built: Slint's optional backends and
+  # renderers that the feature set above leaves out (no linuxkms backend, no Skia renderer,
+  # ADR 0001; the testing backend is Slint's own). cargo-deny reads the built graph and never
+  # sees them, so deny.toml needs no exception; the action reads Cargo.lock and does.
+  - pkg:cargo/i-slint-backend-linuxkms
+  - pkg:cargo/i-slint-backend-testing
+  - pkg:cargo/i-slint-renderer-skia
   # brotli-decompressor declares `license = "BSD-3-Clause/MIT"`, Cargo's old spelling of
   # "BSD-3-Clause OR MIT" (both allowed above; cargo-deny reads it so). The action does not parse
   # the slash and reports LicenseRef-bad-bsd-3-clausemit, failing every update of the crate.
