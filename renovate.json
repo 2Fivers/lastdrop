@@ -22,6 +22,12 @@
       "prBodyNotes": [
         "Move `windows-core` and `windows-numerics` in Cargo.toml to the versions this `windows` release depends on (see its entry in Cargo.lock). Renovate does not update them on their own (renovate.json)."
       ]
+    },
+    {
+      "description": "slint and slint-build are pinned to the same exact version (Cargo.toml) and only resolve together: one on its own fails with `failed to select a version for i-slint-compiler`. One pull request moves both.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["slint", "slint-build"],
+      "groupName": "slint"
     }
   ]
 }

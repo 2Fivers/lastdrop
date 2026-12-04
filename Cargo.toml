@@ -22,7 +22,7 @@ lastdrop-win = { path = "crates/win" }
 
 # UI: Slint with the software renderer only and the fluent style (ADR 0001). No GPU renderer is
 # compiled in. Feature set from the spike's `r-software` build.
-slint = { version = "=1.18.1", default-features = false, features = [
+slint = { version = "=1.19.1", default-features = false, features = [
   "std",
   "compat-1-2",
   "backend-winit",
@@ -32,7 +32,7 @@ slint = { version = "=1.18.1", default-features = false, features = [
   "raw-window-handle-06",
   "unstable-winit-030",
 ] }
-slint-build = "=1.18.1"
+slint-build = "=1.19.1"
 raw-window-handle = "=0.6.2"
 
 # Win32. Each crate adds the API features it needs; keep the version in one place.
