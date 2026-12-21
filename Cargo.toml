@@ -7,7 +7,7 @@ members = ["crates/core", "crates/providers", "crates/win", "crates/app"]
 exclude = ["spikes"]
 
 [workspace.package]
-version = "0.2.4"
+version = "0.2.5"
 edition = "2024"
 rust-version = "1.99"
 authors = ["2Fivers"]
@@ -44,8 +44,8 @@ windows-numerics = { version = "=0.3.1", default-features = false }
 windows-core = { version = "=0.62.2" }
 
 # Data
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
 # Build time only: core's build script reads the locale files (crates/core/locales) into its
 # string tables. Nothing of it reaches the binary.
 toml = { version = "=1.2.3", default-features = false, features = ["std", "serde", "parse"] }
@@ -63,7 +63,7 @@ ureq = { version = "=3.5.2", default-features = false, features = ["native-tls"]
 # zstd), all pure Rust: no C toolchain, nothing that runs outside safe code we can audit.
 # ruzstd's default `hash` feature verifies zstd content checksums.
 ruzstd = { version = "=0.9.1" }
-brotli-decompressor = { version = "=6.4.1", default-features = false, features = ["std"] }
+brotli-decompressor = { version = "=6.4.2", default-features = false, features = ["std"] }
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 
 # Fast byte search for the session-log readers (tokens-spec §4); already in the tree through
