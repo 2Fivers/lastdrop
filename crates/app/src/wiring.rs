@@ -30,73 +30,82 @@
 //! subclassed Slint windows) never touch [`App`] directly; they defer with
 //! `slint::Timer::single_shot(Duration::ZERO, …)`. Handlers take short `RefCell` borrows of the
 //! state and release them before any Win32 or Slint call that could run another handler.
+//!
+//! In modules of their own: the flyout ([`open_flyout`]), the hover card ([`show_hover_card`]), and
+//! the models as Slint's structs ([`set_flyout`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use lastdrop_core::color::ColorRole;
-use lastdrop_core::consts::layout::{
-    CARD_BAR_ROW_H, CARD_BAR_W, CARD_EDGE_MARGIN, CARD_TASKBAR_GAP, CARD_W, FLYOUT_BAR_ROW_H,
-    FLYOUT_BAR_W, FLYOUT_MAX_H, FLYOUT_W,
-};
-use lastdrop_core::consts::{ADAPTIVE_IDLE_AFTER, FLYOUT_TOGGLE_DEBOUNCE, MINUTE_TICK_OFFSET};
-use lastdrop_core::flyout::{
-    BalanceBodyModel, CardAction, CardModel, FlyoutModel, MessageKind, MeterRowModel, RightKind,
-    SparkModel, Tone, build_flyout, spark_geometry,
-};
-use lastdrop_core::glyph::{Icon, ProviderGlyph, SeverityGlyph, provider_paths};
-use lastdrop_core::grammar::strings::text;
+use lastdrop_core::consts::{ADAPTIVE_IDLE_AFTER, MINUTE_TICK_OFFSET};
+use lastdrop_core::flyout::CardAction;
 use lastdrop_core::grammar::{Msg, Strings};
 use lastdrop_core::model::{MeterKey, SourceKey};
 use lastdrop_core::notify::NotificationModel;
-use lastdrop_core::readout::bar::{BarGeometry, bar_geometry};
-use lastdrop_core::readout::hovercard::{AlsoLine, CardMeter, HoverCardModel};
 use lastdrop_core::readout::{
-    BuildContext, GlyphKind, HoverAnchor, ReadoutForm, ReadoutModel, TrayModel, build_hover_card,
+    BuildContext, HoverAnchor, ReadoutForm, ReadoutModel, TrayModel, build_hover_card,
     build_readout, build_tray,
 };
-use lastdrop_core::refresh::{Activity, manual_allowed};
+use lastdrop_core::refresh::{Activity, CredentialFingerprint, manual_allowed};
 use lastdrop_core::settings::{Pause, ReadoutContent, Settings};
-use lastdrop_win::backdrop::{self, Backdrop, PopupStyle, WindowNotice};
-use lastdrop_win::flyout_pos::{self, Anchor, MonitorInfo};
-use lastdrop_win::geom::{Point, Rect, Size};
+use lastdrop_win::backdrop::{Backdrop, PopupStyle};
+use lastdrop_win::flyout_pos::{Anchor, MonitorInfo};
+use lastdrop_win::geom::{Point, Rect};
 use lastdrop_win::hotkey::HotkeyRegistration;
-use lastdrop_win::palette::{self, Argb};
-use lastdrop_win::placement::{HiddenReason, Placement, TaskbarEdge};
+use lastdrop_win::placement::{HiddenReason, Placement};
 use lastdrop_win::readout::{
     ReadoutConfig, ReadoutEvent, ReadoutHandle, SystemEvent, TaskbarTarget,
 };
 use lastdrop_win::render::RenderFactory;
-use lastdrop_win::single_instance::{self, InstanceGuard, Listener};
+use lastdrop_win::single_instance::{InstanceGuard, Listener};
 use lastdrop_win::theme::ThemeInfo;
-use lastdrop_win::tray::{MenuItem, NoticeIcon, Tray, TrayImage, TrayInput};
+use lastdrop_win::tray::{MenuItem, NoticeIcon, Tray, TrayInput};
+use lastdrop_win::{backdrop, single_instance};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, TimerMode, VecModel};
-use windows::Win32::Foundation::{HWND, POINT};
+use slint::{ComponentHandle, TimerMode};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
 use windows::Win32::System::SystemServices::{
     HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
 };
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId,
-};
 
-use crate::dialog::{self, Changes, DialogKind};
+use crate::dialog::{Changes, DialogKind};
 use crate::history::HistoryStore;
 use crate::persist::Paths;
 use crate::scheduler::{IdentityRead, Job, JobResult, Scheduler, WorkerIo};
 use crate::settings_sync::{SettingsFile, TraySync};
-use crate::state::AppState;
+use crate::state::{AppState, SourceRuntime};
 use crate::writer::Writer;
-use crate::{AppError, Args, bench, persist, ui};
+use crate::{AppError, Args, bench, dialog, persist, ui};
+
+use flyout::{
+    connect_flyout, on_flyout_notice, readout_anchor, refresh_flyout_content, replace_open_flyout,
+    resize_open_flyout,
+};
+use hover::place_hover_card;
+
+mod convert;
+mod flyout;
+mod hover;
+
+pub use convert::{
+    bar_geom, card_data, glyph_data, meter_data, set_flyout, set_hover_card, set_theme,
+    severity_glyph, spark_data, tone, tray_icon_image, wrapping,
+};
+pub(crate) use flyout::tray_anchor;
+pub use flyout::{
+    card_menu, flyout_content_height, hide_flyout, open_flyout, set_flyout_labels, toggle_flyout,
+    toggle_in,
+};
+pub use hover::{hide_hover_card, hover_card_content_height, show_hover_card};
 
 /// What `main` hands over.
 pub struct Startup {
@@ -858,6 +867,25 @@ fn user_idle() -> bool {
     lastdrop_win::idle::since_last_input().is_some_and(|d| d >= ADAPTIVE_IDLE_AFTER)
 }
 
+/// Marks `source` as being read and gives the job that reads it.
+fn start_job(
+    key: &SourceKey,
+    source: &mut SourceRuntime,
+    manual: bool,
+    probe: Option<CredentialFingerprint>,
+    identity: IdentityRead,
+) -> Job {
+    source.refresh.in_flight = true;
+    Job {
+        source: key.clone(),
+        provider: source.provider.clone(),
+        account: source.source.clone(),
+        manual,
+        probe,
+        identity,
+    }
+}
+
 /// Asks the scheduler what is due, submits the jobs, records `next_try` per source and arms the
 /// refresh timer for the next wake-up.
 pub fn replan(app: &App) {
@@ -880,41 +908,20 @@ pub fn replan(app: &App) {
         }
         for key in &plan.due {
             if let Some(source) = st.sources.get_mut(key) {
-                source.refresh.in_flight = true;
-                jobs.push(Job {
-                    source: key.clone(),
-                    provider: source.provider.clone(),
-                    account: source.source.clone(),
-                    manual: false,
-                    probe: None,
-                    identity: crate::state::identity_read_for(source, now),
-                });
+                let identity = crate::state::identity_read_for(source, now);
+                jobs.push(start_job(key, source, false, None, identity));
             }
         }
         for key in &plan.probes {
             if let Some(source) = st.sources.get_mut(key) {
-                source.refresh.in_flight = true;
-                jobs.push(Job {
-                    source: key.clone(),
-                    provider: source.provider.clone(),
-                    account: source.source.clone(),
-                    manual: false,
-                    probe: source.refresh.auth_stopped.clone(),
-                    identity: crate::state::identity_read_for(source, now),
-                });
+                let identity = crate::state::identity_read_for(source, now);
+                let probe = source.refresh.auth_stopped.clone();
+                jobs.push(start_job(key, source, false, probe, identity));
             }
         }
         for key in &plan.identity_checks {
             if let Some(source) = st.sources.get_mut(key) {
-                source.refresh.in_flight = true;
-                jobs.push(Job {
-                    source: key.clone(),
-                    provider: source.provider.clone(),
-                    account: source.source.clone(),
-                    manual: false,
-                    probe: None,
-                    identity: IdentityRead::Only,
-                });
+                jobs.push(start_job(key, source, false, None, IdentityRead::Only));
             }
         }
     }
@@ -952,15 +959,8 @@ pub fn refresh_now(app: &App, only: Option<&SourceKey>) {
             {
                 continue;
             }
-            source.refresh.in_flight = true;
-            jobs.push(Job {
-                source: key.clone(),
-                provider: source.provider.clone(),
-                account: source.source.clone(),
-                manual: true,
-                probe: None,
-                identity: crate::state::identity_read_for(source, now),
-            });
+            let identity = crate::state::identity_read_for(source, now);
+            jobs.push(start_job(key, source, true, None, identity));
         }
         if !jobs.is_empty() {
             st.refreshing = true;
@@ -1423,548 +1423,6 @@ fn apply_reloaded(app: &App, previous: &Settings, settings: Settings) {
     }
 }
 
-// ---- Flyout ------------------------------------------------------------------------------------------
-
-/// The tray icon's anchor (`Shell_NotifyIconGetRect`), else the cursor position.
-pub(crate) fn tray_anchor(app: &App) -> Anchor {
-    if let Some(rect) = app
-        .tray
-        .icon_rect()
-        .filter(|r| r.width() > 0 && r.height() > 0)
-    {
-        return Anchor::Rect(rect);
-    }
-    let mut pt = POINT::default();
-    // SAFETY: `pt` is a valid out pointer for the duration of the call.
-    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
-        Anchor::Point(Point { x: pt.x, y: pt.y })
-    } else {
-        Anchor::Point(Point::default())
-    }
-}
-
-/// The readout's slot, else the tray icon.
-fn readout_anchor(app: &App) -> Anchor {
-    match app.rt.readout_rect.get() {
-        Some(rect) => Anchor::Rect(rect),
-        None => tray_anchor(app),
-    }
-}
-
-/// Toggles the flyout from `anchor` (F§1.3–F§1.4): position on the anchor's monitor, size from
-/// `content-height`, `show_and_activate`, repaint tick; or hide.
-pub fn toggle_flyout(app: &App, anchor: Anchor, by_keyboard: bool) {
-    let (open, last_auto_hide) = {
-        let st = app.state.borrow();
-        (st.flyout.open, st.flyout.last_auto_hide)
-    };
-    if open {
-        hide_flyout(app, false);
-        return;
-    }
-    // The click that deactivated (and so hid) the flyout was meant to close it (F§1.4).
-    if !by_keyboard && last_auto_hide.is_some_and(|t| t.elapsed() < FLYOUT_TOGGLE_DEBOUNCE) {
-        app.state.borrow_mut().flyout.last_auto_hide = None;
-        return;
-    }
-    open_flyout(app, anchor, by_keyboard);
-}
-
-/// Opens (or re-focuses) the flyout at `anchor`.
-pub fn open_flyout(app: &App, anchor: Anchor, by_keyboard: bool) {
-    let Some(h) = hwnd(app.rt.flyout_hwnd.get()) else {
-        // Not created yet (the first frames after start-up).
-        return;
-    };
-    hide_hover_card(app);
-    let was_open = {
-        let mut st = app.state.borrow_mut();
-        let was = st.flyout.open;
-        st.flyout.open = true;
-        st.flyout.opened_by_keyboard = by_keyboard;
-        was
-    };
-    let monitor = flyout_pos::monitor_for(anchor);
-    app.rt.flyout_monitor.set(Some(monitor));
-    // One evaluation for every surface; the flyout content is set because it is open now.
-    rebuild(app, Timestamp::now());
-    let focus_card = app.rt.focus_card.get();
-
-    if !was_open {
-        let edge = app.state.borrow().readout.edge;
-        place_flyout(app, h, anchor, &monitor, edge);
-        let window = &app.windows.flyout;
-        window.set_repaint_tick(!window.get_repaint_tick());
-        match &app.rt.bench {
-            Some(_) => backdrop::show_no_activate(h),
-            None => backdrop::show_and_activate(h),
-        }
-    }
-    let window = &app.windows.flyout;
-    match (by_keyboard, focus_card) {
-        (true, _) => window.invoke_focus_card_at(0, true),
-        (false, Some(i)) => window.invoke_focus_card_at(i32::try_from(i).unwrap_or(0), false),
-        (false, None) => window.invoke_reset_focus(),
-    }
-    if !was_open {
-        replan(app);
-        release_free_heap_soon(app);
-    }
-}
-
-/// Builds the flyout model from the current evaluation at `now` and sets it; remembers the card
-/// to focus (sign-in, R§10) in `Runtime::focus_card`.
-fn refresh_flyout_content(app: &App, now: Timestamp) {
-    let scale = app
-        .rt
-        .flyout_monitor
-        .get()
-        .map_or(1.0, |m| f64::from(m.dpi) / 96.0);
-    let built = {
-        let st = app.state.borrow();
-        let st = &*st;
-        st.evaluation.as_ref().map(|eval| {
-            let cx = BuildContext {
-                text: st.text_context(now),
-                settings: &st.settings,
-            };
-            let mut model = build_flyout(eval, &st.history, st.refreshing, &cx);
-            crate::updater::footer(app, &mut model, st.strings);
-            let (menus, refs) = card_menus(&model, st);
-            (model, menus, refs)
-        })
-    };
-    let Some((model, menus, refs)) = built else {
-        return;
-    };
-    set_flyout(&app.windows.flyout, &model, scale, &menus);
-    *app.rt.cards.borrow_mut() = refs;
-    if let Some(words) = &model.announce {
-        app.windows.flyout.set_announcement(words.into());
-        app.rt
-            .announce
-            .start(TimerMode::SingleShot, Duration::from_secs(2), || {
-                with_app(|app| app.windows.flyout.set_announcement(SharedString::new()));
-            });
-    }
-    app.rt.focus_card.set(model.focus_card);
-}
-
-/// The flyout's height (logical px, F§1.2): content, at most `min(560, space)`, where `space`
-/// (device px, `flyout_pos::flyout_max_height`) is the work area less the 12 px margins and less
-/// a floating readout the flyout would otherwise cover. Floored to whole logical px so the
-/// window, rounded to device px, never exceeds `space`.
-fn flyout_height(content: f32, space: i32, dpi: u32) -> f32 {
-    let scale = (f64::from(dpi) / 96.0).max(0.5);
-    let fits = (f64::from(space) / scale).floor();
-    let max = f64::from(FLYOUT_MAX_H).min(fits);
-    // `max` is a few hundred logical px.
-    content.min(max.max(100.0) as f32)
-}
-
-/// The space for the flyout at `anchor` (device px, `flyout_pos::flyout_max_height`), clear of
-/// the readout when it floats.
-fn flyout_space(app: &App, anchor: Anchor, monitor: &MonitorInfo, edge: TaskbarEdge) -> i32 {
-    let width = device(f64::from(FLYOUT_W), f64::from(monitor.dpi) / 96.0);
-    flyout_pos::flyout_max_height(anchor, width, monitor, edge, app.rt.readout_floating.get())
-}
-
-/// Makes Slint create the flyout's repeated items (the cards) for the current model, so that
-/// `content-height` measures them.
-///
-/// Slint instantiates `for` items lazily, when it renders the window or handles input. The
-/// flyout is shown and hidden with Win32 behind Slint's back, so nothing renders it while it is
-/// hidden, and cards set just before it opens would measure as an empty list (100 px: header,
-/// list padding, footer): the first open showed a flyout without cards. A pointer-exit is input
-/// that does exactly that instantiation; otherwise it only clears hover state left from the last
-/// time the flyout was open, which a flyout about to open should not keep anyway.
-fn instantiate_flyout_items(window: &ui::Flyout) {
-    window
-        .window()
-        .dispatch_event(slint::platform::WindowEvent::PointerExited);
-}
-
-/// The flyout's content height (logical px) for the model it holds now, with its cards laid out
-/// even when Slint has not rendered them yet ([`instantiate_flyout_items`]).
-pub fn flyout_content_height(window: &ui::Flyout) -> f32 {
-    instantiate_flyout_items(window);
-    window.get_content_height()
-}
-
-/// The flyout's height (logical px, [`flyout_height`]) and rectangle (device px) for `content` at
-/// `anchor` (F§1.2, F§1.3): clear of the readout when it floats (`floating`).
-fn flyout_layout(
-    content: f32,
-    anchor: Anchor,
-    monitor: &MonitorInfo,
-    edge: TaskbarEdge,
-    floating: Option<Rect>,
-) -> (f32, Rect) {
-    let scale = f64::from(monitor.dpi) / 96.0;
-    let width = device(f64::from(FLYOUT_W), scale);
-    let space = flyout_pos::flyout_max_height(anchor, width, monitor, edge, floating);
-    let height = flyout_height(content, space, monitor.dpi);
-    let size = Size {
-        width,
-        height: device(f64::from(height), scale),
-    };
-    (
-        height,
-        flyout_pos::flyout_rect(anchor, size, monitor, edge, floating),
-    )
-}
-
-/// While open, places the flyout again for the readout's placement now (F§1.2, F§1.3): a readout
-/// that starts floating under it moves the flyout's edge 12 px beyond the readout (and back when
-/// it docks again), the height following the space.
-fn replace_open_flyout(app: &App) {
-    let (Some(h), Some(old), Some(monitor), Some(anchor)) = (
-        hwnd(app.rt.flyout_hwnd.get()),
-        app.rt.flyout_rect.get(),
-        app.rt.flyout_monitor.get(),
-        app.rt.flyout_anchor.get(),
-    ) else {
-        return;
-    };
-    let window = &app.windows.flyout;
-    let edge = app.state.borrow().readout.edge;
-    let (height, rect) = flyout_layout(
-        window.get_content_height(),
-        anchor,
-        &monitor,
-        edge,
-        app.rt.readout_floating.get(),
-    );
-    if rect == old {
-        return;
-    }
-    window.set_flyout_height(height);
-    backdrop::set_rect(h, rect);
-    app.rt.flyout_rect.set(Some(rect));
-}
-
-/// Sizes and places the flyout (F§1.2, F§1.3) in device px.
-fn place_flyout(app: &App, h: HWND, anchor: Anchor, monitor: &MonitorInfo, edge: TaskbarEdge) {
-    let window = &app.windows.flyout;
-    let scale = f64::from(monitor.dpi) / 96.0;
-    // No resize of the previous rectangle while the cards are laid out below.
-    app.rt.flyout_rect.set(None);
-    app.rt.flyout_anchor.set(Some(anchor));
-    let (height, rect) = flyout_layout(
-        flyout_content_height(window),
-        anchor,
-        monitor,
-        edge,
-        app.rt.readout_floating.get(),
-    );
-    window.set_flyout_height(height);
-    backdrop::set_rect(h, rect);
-    // Moving onto a monitor with another DPI makes winit resize the window synchronously
-    // (WM_DPICHANGED): place it again with the size for that DPI.
-    if (f64::from(window.window().scale_factor()) - scale).abs() > 0.01 {
-        backdrop::set_rect(h, rect);
-    }
-    app.rt.flyout_rect.set(Some(rect));
-}
-
-/// A logical length at `scale` in device px, rounded half up (R§0).
-fn device(logical: f64, scale: f64) -> i32 {
-    let v = (logical * scale + 0.5).floor();
-    // Window sizes are far inside i32.
-    v.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
-}
-
-/// Hides the flyout; `deactivated` records the time for the 300 ms toggle debounce (F§1.4).
-pub fn hide_flyout(app: &App, deactivated: bool) {
-    {
-        let mut st = app.state.borrow_mut();
-        if !st.flyout.open {
-            return;
-        }
-        st.flyout.open = false;
-        st.flyout.opened_by_keyboard = false;
-        if deactivated {
-            st.flyout.last_auto_hide = Some(Instant::now());
-        }
-    }
-    app.rt.foreground.stop();
-    if let Some(h) = hwnd(app.rt.flyout_hwnd.get()) {
-        backdrop::hide(h);
-    }
-    let window = &app.windows.flyout;
-    window.invoke_reset_focus();
-    // No animation may run in the hidden window (F§1.4 "Hidden: no timers, no redraws"); the
-    // next open sets the real state again.
-    window.set_refreshing(false);
-    app.rt.flyout_rect.set(None);
-    replan(app);
-    release_free_heap_soon(app);
-}
-
-/// A notice of the flyout's window procedure (already deferred).
-fn on_flyout_notice(app: &App, notice: WindowNotice) {
-    match notice {
-        WindowNotice::Deactivated => on_flyout_deactivated(app),
-        WindowNotice::Theme(_) => apply_theme(app),
-        WindowNotice::DpiChanged(_) => {}
-    }
-}
-
-/// F§1.4 "focus lost → hide". A window of our own process taking the foreground (the card's
-/// context menu, a Slint popup) does not close the flyout; while it is up, a light poll hides
-/// the flyout once the foreground leaves the process.
-fn on_flyout_deactivated(app: &App) {
-    if !app.state.borrow().flyout.open || app.rt.bench.is_some() {
-        return;
-    }
-    if foreground_is_ours() {
-        app.rt
-            .foreground
-            .start(TimerMode::Repeated, Duration::from_millis(250), || {
-                with_app(|app| {
-                    let flyout = app.rt.flyout_hwnd.get();
-                    // SAFETY: GetForegroundWindow has no preconditions.
-                    let fg = unsafe { GetForegroundWindow() };
-                    if fg.0 as isize == flyout {
-                        app.rt.foreground.stop();
-                    } else if !foreground_is_ours() {
-                        app.rt.foreground.stop();
-                        hide_flyout(app, true);
-                    }
-                });
-            });
-        return;
-    }
-    hide_flyout(app, true);
-}
-
-/// The foreground window belongs to this process.
-fn foreground_is_ours() -> bool {
-    // SAFETY: GetForegroundWindow has no preconditions; it may return a null handle.
-    let fg = unsafe { GetForegroundWindow() };
-    if fg.0.is_null() {
-        return false;
-    }
-    let mut pid = 0u32;
-    // SAFETY: `fg` is a window handle (possibly already destroyed, which only makes the call
-    // return 0) and `pid` is a valid out pointer.
-    unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
-    pid == std::process::id()
-}
-
-/// Wires the flyout's Slint callbacks to the app.
-fn connect_flyout(window: &ui::Flyout) {
-    window.on_dismiss(|| with_app(|app| hide_flyout(app, false)));
-    // Cards laid out after a render (new or taller content while open): follow the content.
-    window.on_content_height_changed(|| {
-        with_app(|app| {
-            if app.state.borrow().flyout.open {
-                resize_open_flyout(app);
-            }
-        });
-    });
-    window.on_refresh(|| with_app(|app| refresh_now(app, None)));
-    window.on_open_settings(|| with_app(|app| open_dialog(app, DialogKind::Settings)));
-    window.on_open_history(|| with_app(|app| open_dialog(app, DialogKind::History(None))));
-    // The footer's link: the pause's `Resume`, else the update's `Install` (F§5).
-    window.on_footer_action(|| {
-        with_app(|app| {
-            if app.state.borrow().settings.pause.is_some() {
-                resume(app);
-            } else {
-                crate::updater::install(app);
-            }
-        });
-    });
-    window.on_card_refresh(|index| {
-        with_app(|app| {
-            let source = card_source(app, index);
-            refresh_now(app, source.as_ref());
-        });
-    });
-    window.on_open_service_dashboard(|index| with_app(|app| open_usage_page(app, index)));
-    window.on_card_history(|index| {
-        with_app(|app| {
-            let tag = card_source(app, index).map(|s| crate::history_window::source_tag(&s));
-            open_dialog(app, DialogKind::History(tag));
-        });
-    });
-    window.on_message_action(|index| with_app(|app| on_card_action(app, index)));
-    window.on_card_toggle_pin(|card, meter| with_app(|app| toggle_pin(app, card, meter)));
-}
-
-/// The source of card `index`.
-fn card_source(app: &App, index: i32) -> Option<SourceKey> {
-    let i = usize::try_from(index).ok()?;
-    app.rt.cards.borrow().get(i).map(|c| c.source.clone())
-}
-
-/// F§9 "Enter on a card" / card menu "Open usage page": the service's page in the browser, then
-/// hide.
-fn open_usage_page(app: &App, index: i32) {
-    let Some(source) = card_source(app, index) else {
-        return;
-    };
-    let url = app
-        .state
-        .borrow()
-        .sources
-        .get(&source)
-        .and_then(|s| s.provider.usage_page());
-    if let Some(url) = url {
-        if let Err(e) = lastdrop_win::shell::open_url(url) {
-            log::warn!("cannot open the usage page: {e}");
-        }
-        hide_flyout(app, false);
-    }
-}
-
-/// A message line's link (F§4.3).
-fn on_card_action(app: &App, index: i32) {
-    let Some(card) = usize::try_from(index)
-        .ok()
-        .and_then(|i| app.rt.cards.borrow().get(i).cloned())
-    else {
-        return;
-    };
-    match card.action {
-        Some(CardAction::Retry) => refresh_now(app, Some(&card.source)),
-        Some(CardAction::Resume) => resume(app),
-        Some(CardAction::InstallUpdate) => crate::updater::install(app),
-        Some(CardAction::OpenSettings) => open_dialog(app, DialogKind::Settings),
-        Some(CardAction::OpenSignIn) => {
-            let command = {
-                let st = app.state.borrow();
-                st.sources
-                    .get(&card.source)
-                    .and_then(|s| s.provider.sign_in_command(&s.source))
-            };
-            if let Some(command) = command {
-                if let Err(e) = lastdrop_win::shell::open_console(
-                    &command.program,
-                    &command.args,
-                    &command.env,
-                    command.cwd.as_deref(),
-                ) {
-                    log::warn!("cannot open the sign-in console: {e}");
-                } else if let Some(source) = app.state.borrow_mut().sources.get_mut(&card.source) {
-                    // Read again soon when nothing else tells that the user signed in
-                    // (Antigravity).
-                    source.refresh.sign_in_opened = Some(Timestamp::now());
-                }
-                hide_flyout(app, false);
-                replan(app);
-            }
-        }
-        None => {}
-    }
-}
-
-/// Card menu "Show in taskbar readout ▸ meter": pins or unpins it (R§4.3, at most two, in the
-/// order picked; no pins left → auto).
-fn toggle_pin(app: &App, card: i32, meter: i32) {
-    let key = usize::try_from(card)
-        .ok()
-        .zip(usize::try_from(meter).ok())
-        .and_then(|(c, m)| app.rt.cards.borrow().get(c)?.pins.get(m).cloned());
-    let Some(key) = key else {
-        return;
-    };
-    {
-        let mut st = app.state.borrow_mut();
-        let readout = &mut st.settings.readout;
-        let mut pins = match &readout.content {
-            ReadoutContent::Pinned(p) => p.clone(),
-            ReadoutContent::Auto => Vec::new(),
-        };
-        toggle_in(&mut pins, key);
-        readout.content = if pins.is_empty() {
-            ReadoutContent::Auto
-        } else {
-            ReadoutContent::Pinned(pins)
-        };
-    }
-    save_settings(app);
-    rebuild(app, Timestamp::now());
-}
-
-/// Adds `key` to the pins (dropping the oldest beyond two) or removes it.
-pub fn toggle_in(pins: &mut Vec<MeterKey>, key: MeterKey) {
-    if let Some(i) = pins.iter().position(|k| *k == key) {
-        pins.remove(i);
-    } else {
-        pins.push(key);
-        while pins.len() > lastdrop_core::consts::AUTO_ROWS {
-            pins.remove(0);
-        }
-    }
-}
-
-/// The card menus and card references of a flyout model.
-fn card_menus(model: &FlyoutModel, st: &AppState) -> (Vec<CardMenu>, Vec<CardRef>) {
-    let pins = match &st.settings.readout.content {
-        ReadoutContent::Pinned(p) => p.as_slice(),
-        ReadoutContent::Auto => &[],
-    };
-    model
-        .cards
-        .iter()
-        .map(|card| {
-            let usage = st
-                .sources
-                .get(&card.source)
-                .and_then(|s| s.provider.usage_page())
-                .is_some();
-            let menu = card_menu(card, st.strings, pins, usage);
-            let reference = CardRef {
-                source: card.source.clone(),
-                action: card
-                    .message
-                    .as_ref()
-                    .and_then(|m| m.action.as_ref())
-                    .map(|l| l.action),
-                pins: card_meter_keys(card).into_iter().map(|(k, _)| k).collect(),
-            };
-            (menu, reference)
-        })
-        .unzip()
-}
-
-/// The meters of a card with their names (its limits, then its balances).
-fn card_meter_keys(card: &CardModel) -> Vec<(MeterKey, String)> {
-    let body = &card.body;
-    let meters = body.meters.iter().map(|r| (&r.key, &r.name));
-    let balances = body.balances.iter().map(|b| (&b.key, &b.name));
-    meters
-        .chain(balances)
-        .map(|(key, name)| (key.clone(), name.clone()))
-        .collect()
-}
-
-/// The card menu of one card (F§9): `Refresh {service}`, the usage page, the pin checklist.
-pub fn card_menu(
-    card: &CardModel,
-    strings: &dyn Strings,
-    pins: &[MeterKey],
-    has_usage_page: bool,
-) -> CardMenu {
-    CardMenu {
-        refresh_label: text(strings, Msg::MenuCardRefresh, &[("service", &card.name)]),
-        has_usage_page,
-        pins: card_meter_keys(card)
-            .into_iter()
-            .map(|(key, name)| (name, pins.contains(&key)))
-            .collect(),
-    }
-}
-
-/// Sets the flyout's fixed labels (`Msg::MenuCard*`).
-pub fn set_flyout_labels(window: &ui::Flyout, strings: &dyn Strings) {
-    window.set_menu_usage_label(strings.template(Msg::MenuCardUsage).into());
-    window.set_menu_history_label(strings.template(Msg::MenuCardHistory).into());
-    window.set_menu_readout_label(strings.template(Msg::MenuCardReadout).into());
-}
-
 // ---- Models → windows -----------------------------------------------------------------------------
 
 /// Evaluates at `now` and pushes every model: readout (`Arc` to the readout thread), tray icon
@@ -2043,41 +1501,6 @@ fn show_notification(app: &App, notification: &NotificationModel) {
     }
 }
 
-/// While open, a height change resizes the flyout with the bottom edge anchored (F§1.2).
-fn resize_open_flyout(app: &App) {
-    let (Some(h), Some(rect), Some(monitor)) = (
-        hwnd(app.rt.flyout_hwnd.get()),
-        app.rt.flyout_rect.get(),
-        app.rt.flyout_monitor.get(),
-    ) else {
-        return;
-    };
-    let window = &app.windows.flyout;
-    let scale = f64::from(monitor.dpi) / 96.0;
-    let edge = app.state.borrow().readout.edge;
-    let anchor = app.rt.flyout_anchor.get().unwrap_or(Anchor::Rect(rect));
-    let space = flyout_space(app, anchor, &monitor, edge);
-    let height = flyout_height(window.get_content_height(), space, monitor.dpi);
-    let device_h = device(f64::from(height), scale);
-    if device_h == rect.height() {
-        return;
-    }
-    window.set_flyout_height(height);
-    let new = if edge == TaskbarEdge::Top {
-        Rect {
-            bottom: rect.top + device_h,
-            ..rect
-        }
-    } else {
-        Rect {
-            top: rect.bottom - device_h,
-            ..rect
-        }
-    };
-    backdrop::set_rect(h, new);
-    app.rt.flyout_rect.set(Some(new));
-}
-
 /// Rebuilds the tray icon image and tooltip from the current evaluation when they changed (or
 /// always with `force`: theme change, Explorer restart).
 fn update_tray(app: &App, force: bool) {
@@ -2130,654 +1553,10 @@ fn update_tray(app: &App, force: bool) {
     *app.rt.last_tray.borrow_mut() = shown.then_some((model, dpi, theme));
 }
 
-/// Shows the hover card for `anchor` over `rect` (R§8): builds the model, sets the window,
-/// places it with `lastdrop_win::flyout_pos::hover_card_rect`, `show_no_activate`.
-pub fn show_hover_card(app: &App, anchor: HoverAnchor, rect: Rect) {
-    if app.state.borrow().flyout.open || app.rt.hover_hwnd.get() == 0 {
-        // Opening the flyout hides the card; while it is open the card stays away (R§10).
-        return;
-    }
-    app.rt.hover.set(Some((anchor, rect)));
-    // Builds and places the card with every other surface from one evaluation.
-    rebuild(app, Timestamp::now());
-    if let Some(h) = hwnd(app.rt.hover_hwnd.get()) {
-        backdrop::show_no_activate(h);
-        // The card's live region: screen readers hear it as it opens (R§11; hide clears it, so
-        // the same card shown again is heard again).
-        let card = &app.windows.hover_card;
-        card.set_announcement(card.get_uia_name());
-    }
-}
-
-/// The hover card's content height (logical px) for the properties it holds now, with its `if`
-/// and `for` elements created for them first.
-///
-/// As for the flyout ([`instantiate_flyout_items`]): Slint creates and removes those elements
-/// when it renders the window or handles input, and the card is measured before Slint draws it.
-/// Without the pointer-exit, a sentence hidden or an "Also tracked" block dropped to fit (R§8.1)
-/// still counted in the height, and the card could stay taller than the space.
-pub fn hover_card_content_height(window: &ui::HoverCard) -> f32 {
-    window
-        .window()
-        .dispatch_event(slint::platform::WindowEvent::PointerExited);
-    window.get_content_height()
-}
-
-/// Sets the hover card's content, fits it into the space above (below) the taskbar by dropping
-/// "Also tracked" lines from the bottom, then the sentence (R§8.1), and places it.
-fn place_hover_card(app: &App, model: &HoverCardModel, anchor: Rect) {
-    let Some(h) = hwnd(app.rt.hover_hwnd.get()) else {
-        return;
-    };
-    let monitor = flyout_pos::monitor_for(Anchor::Rect(anchor));
-    let scale = f64::from(monitor.dpi) / 96.0;
-    let window = &app.windows.hover_card;
-    set_hover_card(window, model, scale);
-    let (taskbar, edge) = taskbar_of(app, &monitor);
-    let gap = f64::from(CARD_TASKBAR_GAP) * scale;
-    let margin = f64::from(CARD_EDGE_MARGIN) * scale;
-    // The card sits beyond the taskbar, or beyond a readout floating off it (never over it).
-    let space_device = match edge {
-        TaskbarEdge::Top => {
-            f64::from(monitor.work.bottom)
-                - margin
-                - (f64::from(taskbar.bottom.max(anchor.bottom)) + gap)
-        }
-        _ => f64::from(taskbar.top.min(anchor.top)) - gap - (f64::from(monitor.work.top) + margin),
-    };
-    let space = (space_device / scale) as f32;
-    let mut visible = window.get_also_visible();
-    let also = model.also.as_ref().map(|a| (a.lines.len(), a.more_count));
-    loop {
-        if hover_card_content_height(window) <= space {
-            break;
-        }
-        if visible > 0 {
-            visible -= 1;
-            window.set_also_visible(visible);
-            // The dropped lines join `+N more` (R§8.2).
-            if let Some((lines, more)) = also {
-                let shown = usize::try_from(visible).unwrap_or(0);
-                let hidden = more + lines.saturating_sub(shown);
-                let words = if hidden > 0 {
-                    let st = app.state.borrow();
-                    text(st.strings, Msg::CardAlsoMore, &[("n", &hidden.to_string())])
-                } else {
-                    String::new()
-                };
-                window.set_also_more(words.into());
-            }
-        } else if window.get_show_sentence() {
-            window.set_show_sentence(false);
-        } else {
-            break;
-        }
-    }
-    let height = hover_card_content_height(window);
-    window.set_card_height(height);
-    let size = Size {
-        width: device(f64::from(CARD_W), scale),
-        height: device(f64::from(height), scale),
-    };
-    let rect = flyout_pos::hover_card_rect(anchor, size, &monitor, taskbar, edge);
-    backdrop::set_rect(h, rect);
-    // A full repaint after every placement (and so before every show): Win32 moved or resized
-    // the card, or will show it, without Slint knowing, and Slint presents only what it saw
-    // change.
-    window.set_repaint_tick(!window.get_repaint_tick());
-    // As for the flyout: moving onto a monitor with another DPI makes winit resize the window
-    // synchronously (WM_DPICHANGED) with the old monitor's scale; place it again.
-    if (f64::from(window.window().scale_factor()) - scale).abs() > 0.01 {
-        backdrop::set_rect(h, rect);
-    }
-}
-
-/// The taskbar of `monitor`: as the readout reported it, else the strip between the work area
-/// and the monitor's bottom edge.
-fn taskbar_of(app: &App, monitor: &MonitorInfo) -> (Rect, TaskbarEdge) {
-    let st = app.state.borrow();
-    if st
-        .readout
-        .monitor
-        .is_some_and(|m| m.monitor == monitor.monitor)
-    {
-        return (st.readout.taskbar, st.readout.edge);
-    }
-    let (m, w) = (monitor.monitor, monitor.work);
-    if w.top > m.top {
-        (Rect { bottom: w.top, ..m }, TaskbarEdge::Top)
-    } else {
-        (Rect { top: w.bottom, ..m }, TaskbarEdge::Bottom)
-    }
-}
-
-/// Hides the hover card.
-pub fn hide_hover_card(app: &App) {
-    if app.rt.hover.take().is_none() {
-        return;
-    }
-    if let Some(h) = hwnd(app.rt.hover_hwnd.get()) {
-        backdrop::hide(h);
-    }
-    // The next show starts from the full content again, and is announced again.
-    app.windows.hover_card.set_show_sentence(true);
-    app.windows.hover_card.set_announcement(SharedString::new());
-    release_free_heap_soon(app);
-}
-
-// ---- Model → Slint conversions (geometry in device px as floats, F§11) ---------------------------
-
-/// A Slint model from a vector.
-fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(items))
-}
-
-/// Device px as a Slint float.
-fn px(v: i32) -> f32 {
-    v as f32
-}
-
-/// `BarGeometry` → `BarGeom` (`dashed` false; [`meter_data`] and the hover card set it from the
-/// bar input).
-pub fn bar_geom(geometry: &BarGeometry) -> ui::BarGeom {
-    let segs = |segs: &[lastdrop_core::readout::bar::Seg]| {
-        model(
-            segs.iter()
-                .map(|s| ui::Seg {
-                    x: px(s.x0),
-                    w: px(s.x1 - s.x0),
-                })
-                .collect(),
-        )
-    };
-    ui::BarGeom {
-        track: segs(&geometry.track),
-        fill: segs(&geometry.fill),
-        tick_x: px(geometry.tick.unwrap_or(0)),
-        has_tick: geometry.tick.is_some(),
-        hair: px(geometry.hair),
-        fill_h: px(geometry.fill_h),
-        tick_h: px(geometry.tick_h),
-        y_track: px(geometry.y_track),
-        height: px(geometry.height),
-        round_start: geometry.round_start,
-        round_end: geometry.round_end,
-        dashed: false,
-    }
-}
-
-/// Core tone → Slint tone.
-pub fn tone(t: Tone) -> ui::Tone {
-    match t {
-        Tone::Calm => ui::Tone::Calm,
-        Tone::Caution => ui::Tone::Caution,
-        Tone::Critical => ui::Tone::Critical,
-        Tone::Stale => ui::Tone::Stale,
-    }
-}
-
-/// A bar's fill role → Slint tone (Caution → caution, Critical → critical, Stale → stale, else
-/// calm).
-fn role_tone(role: ColorRole) -> ui::Tone {
-    match role {
-        ColorRole::Caution => ui::Tone::Caution,
-        ColorRole::Critical => ui::Tone::Critical,
-        ColorRole::Stale => ui::Tone::Stale,
-        _ => ui::Tone::Calm,
-    }
-}
-
-/// Core severity glyph → Slint glyph (`None` → `Glyph.none`). Used for the flyout verdict, the
-/// hover card header and the "Also tracked" time column.
-pub fn severity_glyph(glyph: Option<SeverityGlyph>) -> ui::Glyph {
-    match glyph {
-        None => ui::Glyph::None,
-        Some(SeverityGlyph::Warning) => ui::Glyph::Warning,
-        Some(SeverityGlyph::Critical) => ui::Glyph::Critical,
-        Some(SeverityGlyph::Success) => ui::Glyph::Success,
-        Some(SeverityGlyph::Info) => ui::Glyph::Info,
-        Some(SeverityGlyph::Stale) => ui::Glyph::Stale,
-    }
-}
-
-/// A provider glyph for Slint's `ProviderGlyph`: the R Appendix A paths of
-/// `lastdrop_core::glyph::provider_paths` joined into one command string with the first path's
-/// stroke width (grid units; the paths of one glyph differ by ≤ 0.05) and round caps or joins
-/// when any path has them, or a monogram's letters.
-pub fn glyph_data(glyph: &ProviderGlyph) -> ui::GlyphData {
-    match glyph {
-        ProviderGlyph::Drawn(provider) => {
-            let paths = provider_paths(*provider);
-            ui::GlyphData {
-                commands: paths
-                    .iter()
-                    .map(|p| p.d)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .into(),
-                stroke: paths.first().map_or(1.0, |p| p.stroke_width),
-                round_caps: paths.iter().any(|p| p.round_caps),
-                round_joins: paths.iter().any(|p| p.round_joins),
-                monogram: SharedString::new(),
-            }
-        }
-        ProviderGlyph::Monogram(letters) => ui::GlyphData {
-            commands: SharedString::new(),
-            stroke: 0.0,
-            round_caps: false,
-            round_joins: false,
-            monogram: letters.into(),
-        },
-    }
-}
-
-/// A sparkline at `scale` (`lastdrop_core::flyout::spark_geometry`).
-pub fn spark_data(spark: &SparkModel, scale: f64) -> ui::SparkData {
-    let g = spark_geometry(spark, scale);
-    ui::SparkData {
-        cols: model(
-            g.columns
-                .iter()
-                .map(|c| ui::SparkCol {
-                    x: px(c.x),
-                    h: px(c.h),
-                    today: c.today,
-                })
-                .collect(),
-        ),
-        dim: spark.dim,
-        a11y: spark.a11y.as_str().into(),
-        box_w: px(g.box_w),
-        box_h: px(g.box_h),
-        col_w: px(g.col_w),
-        hair: px(g.hair),
-        base_x: px(g.baseline.x0),
-        base_w: px(g.baseline.x1 - g.baseline.x0),
-    }
-}
-
-/// A meter row at `scale` (`bar_geometry` with W 310, rowH 9). `right.kind` Reset/Say/Plain →
-/// `right-kind` 0/1/2; a Say glyph Warning → `Tone.caution`, Critical → `Tone.critical`;
-/// `line: None` → `""`; `pct: None` (LOADING) → 0 (the label already says it is reading).
-pub fn meter_data(row: &MeterRowModel, scale: f64) -> ui::MeterData {
-    let mut bar = bar_geom(&bar_geometry(
-        &row.bar,
-        FLYOUT_BAR_W,
-        FLYOUT_BAR_ROW_H,
-        scale,
-    ));
-    bar.dashed = row.bar.dashed;
-    ui::MeterData {
-        name: row.name.as_str().into(),
-        value: row.value.as_str().into(),
-        value_dim: row.value_dim,
-        right_kind: match row.right.kind {
-            RightKind::Reset => 0,
-            RightKind::Say => 1,
-            RightKind::Plain => 2,
-        },
-        right_glyph: match row.right.glyph {
-            Some(SeverityGlyph::Warning) => ui::Tone::Caution,
-            Some(SeverityGlyph::Critical) => ui::Tone::Critical,
-            _ => ui::Tone::Calm,
-        },
-        right_text: row.right.text.as_str().into(),
-        right_short: row.right.short.as_str().into(),
-        line: row.line.as_deref().unwrap_or_default().into(),
-        tone: tone(row.tone),
-        bar,
-        a11y: row.a11y.as_str().into(),
-        pct: row.pct.map_or(0, i32::from),
-    }
-}
-
-/// `MessageKind` → Slint `msg-kind` (its position + 1; 0 = no message).
-fn message_kind(kind: MessageKind) -> i32 {
-    match kind {
-        MessageKind::Offline => 1,
-        MessageKind::NoData => 2,
-        MessageKind::SignIn => 3,
-        MessageKind::Paused => 4,
-        MessageKind::FirstFetchFailed => 5,
-        MessageKind::ApiKey => 6,
-    }
-}
-
-/// A card at `scale`: `plan: None` → `""`; `message` → `msg-kind` (`MessageKind` position + 1,
-/// 0 = none), `msg-lead`, `msg-text`, `msg-action` (link label); the body → `meters` and
-/// `balances` ([`balance_data`]); the card menu from `menu`.
-pub fn card_data(card: &CardModel, scale: f64, menu: &CardMenu) -> ui::CardData {
-    let (msg_kind, msg_lead, msg_text, msg_action) = match &card.message {
-        None => (0, "", "", ""),
-        Some(m) => (
-            message_kind(m.kind),
-            m.lead.as_str(),
-            m.text.as_str(),
-            m.action.as_ref().map_or("", |a| a.label.as_str()),
-        ),
-    };
-    ui::CardData {
-        glyph: glyph_data(&card.glyph),
-        name: card.name.as_str().into(),
-        plan: card.plan.as_deref().unwrap_or_default().into(),
-        age: card.age.as_str().into(),
-        msg_kind,
-        msg_lead: msg_lead.into(),
-        msg_text: wrapping(msg_text),
-        msg_action: msg_action.into(),
-        meters: model(
-            card.body
-                .meters
-                .iter()
-                .map(|r| meter_data(r, scale))
-                .collect(),
-        ),
-        balances: model(
-            card.body
-                .balances
-                .iter()
-                .map(|b| balance_data(b, card.body.names_balances()))
-                .collect(),
-        ),
-        spark: spark_data(&card.spark, scale),
-        a11y: card.a11y.as_str().into(),
-        menu_refresh: menu.refresh_label.as_str().into(),
-        has_usage_page: menu.has_usage_page,
-        pins: model(
-            menu.pins
-                .iter()
-                .map(|(name, pinned)| ui::PinData {
-                    name: name.as_str().into(),
-                    pinned: *pinned,
-                })
-                .collect(),
-        ),
-    }
-}
-
-/// A balance of a card: `forecast-tone` from the glyph (Warning → caution, Critical → critical,
-/// else calm), `burn` = `spent`, and its `name` only when the card is to show it (`named`).
-fn balance_data(b: &BalanceBodyModel, named: bool) -> ui::BalanceData {
-    ui::BalanceData {
-        name: if named { b.name.as_str() } else { "" }.into(),
-        amount: b.amount.as_str().into(),
-        unit: b.unit.as_str().into(),
-        forecast: b.forecast.as_str().into(),
-        forecast_tone: match b.forecast_glyph {
-            Some(SeverityGlyph::Warning) => ui::Tone::Caution,
-            Some(SeverityGlyph::Critical) => ui::Tone::Critical,
-            _ => ui::Tone::Calm,
-        },
-        burn: b.spent.as_str().into(),
-        until: b.until.as_deref().unwrap_or_default().into(),
-        a11y: b.a11y.as_str().into(),
-    }
-}
-
-/// Sets every flyout property from the model at the window's `scale`; `menus` holds one
-/// [`CardMenu`] per card (missing ones are empty).
-pub fn set_flyout(window: &ui::Flyout, model: &FlyoutModel, scale: f64, menus: &[CardMenu]) {
-    let empty = CardMenu::default();
-    window.set_title_text(model.title.as_str().into());
-    window.set_verdict_text(wrapping(&model.verdict.text));
-    window.set_verdict_glyph(severity_glyph(model.verdict.glyph));
-    window.set_refreshing(model.refreshing);
-    window.set_refresh_name(model.refresh_name.as_str().into());
-    window.set_refresh_tooltip(model.refresh_tooltip.as_str().into());
-    window.set_history_name(model.history_name.as_str().into());
-    window.set_history_tooltip(model.history_tooltip.as_str().into());
-    window.set_settings_label(model.settings_label.as_str().into());
-    let (footer_text, footer_link) = match &model.footer_note {
-        Some(note) => (note.text.as_str(), note.link.label.as_str()),
-        None => ("", ""),
-    };
-    window.set_footer_text(footer_text.into());
-    window.set_footer_link(footer_link.into());
-    let cards: Vec<ui::CardData> = model
-        .cards
-        .iter()
-        .enumerate()
-        .map(|(i, card)| card_data(card, scale, menus.get(i).unwrap_or(&empty)))
-        .collect();
-    // Replace the rows in place when the count is unchanged so focus and scroll survive a
-    // refresh while the flyout is open.
-    let current = window.get_cards();
-    match current.as_any().downcast_ref::<VecModel<ui::CardData>>() {
-        Some(existing) if existing.row_count() == cards.len() => {
-            for (i, card) in cards.into_iter().enumerate() {
-                existing.set_row_data(i, card);
-            }
-        }
-        _ => window.set_cards(model_rc(cards)),
-    }
-}
-
-/// A `VecModel` as a `ModelRc` (kept downcastable for in-place updates).
-fn model_rc<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::from(Rc::new(VecModel::from(items)))
-}
-
-/// One hover-card meter block at `scale` (bars W 296, rowH 11, calm fill TextPrimary).
-fn card_meter_data(meter: &CardMeter, scale: f64) -> ui::CardMeterData {
-    let bar = |input: &lastdrop_core::readout::bar::BarInput| {
-        let mut g = bar_geom(&bar_geometry(input, CARD_BAR_W, CARD_BAR_ROW_H, scale));
-        g.dashed = input.dashed;
-        g
-    };
-    match meter {
-        CardMeter::Window(w) => ui::CardMeterData {
-            is_balance: false,
-            name: w.name.as_str().into(),
-            value: w.value.as_str().into(),
-            value_semibold: w.value_semibold,
-            bar: bar(&w.bar),
-            tone: role_tone(w.bar.fill),
-            elapsed_line: w.elapsed_line.as_str().into(),
-            forecast: w.forecast.as_deref().unwrap_or_default().into(),
-            forecast_semibold: w.forecast_semibold,
-            reset_line: w.reset_line.as_str().into(),
-            reset_in: w.reset_in.as_deref().unwrap_or_default().into(),
-            left_line: SharedString::new(),
-            rate_line: SharedString::new(),
-            until: SharedString::new(),
-        },
-        CardMeter::Balance(b) => ui::CardMeterData {
-            is_balance: true,
-            name: b.name.as_str().into(),
-            value: b.value.as_str().into(),
-            value_semibold: b.value_semibold,
-            bar: bar(&b.bar),
-            tone: role_tone(b.bar.fill),
-            elapsed_line: SharedString::new(),
-            forecast: b.forecast.as_str().into(),
-            forecast_semibold: b.forecast_semibold,
-            reset_line: SharedString::new(),
-            reset_in: SharedString::new(),
-            left_line: b.left_line.as_str().into(),
-            rate_line: b.rate_line.as_deref().unwrap_or_default().into(),
-            until: b.until.as_deref().unwrap_or_default().into(),
-        },
-    }
-}
-
-/// A translated text for a Slint `Text` that wraps. Slint 1.18.1 lays text out with parley
-/// 0.11, which hangs a no-break space (U+00A0) that overflows the line as it hangs a space, and
-/// breaks after it: `reicht nur noch 11` / `min`. A four-per-em space (U+2005, about as wide)
-/// is no space to parley, and the word joiner (U+2060) after it takes away its break
-/// opportunity (UAX #14 LB11), so a number keeps its unit and a French colon its word.
-pub fn wrapping(text: &str) -> SharedString {
-    if text.contains('\u{A0}') {
-        text.replace('\u{A0}', "\u{2005}\u{2060}").into()
-    } else {
-        text.into()
-    }
-}
-
-/// One "Also tracked" line.
-fn also_line_data(line: &AlsoLine) -> ui::AlsoLineData {
-    ui::AlsoLineData {
-        glyph: glyph_data(&line.glyph),
-        label: wrapping(&line.label),
-        value: line.value.as_str().into(),
-        value_semibold: line.value_semibold,
-        time_glyph: match line.time.glyph {
-            None => ui::Glyph::None,
-            Some(GlyphKind::Icon(Icon::Reset)) => ui::Glyph::Reset,
-            Some(GlyphKind::Icon(_)) => ui::Glyph::None,
-            Some(GlyphKind::Severity(s)) => severity_glyph(Some(s)),
-        },
-        time_text: line.time.text.as_str().into(),
-        time_semibold: line.time.semibold,
-        time_dim: !matches!(
-            line.time.role,
-            ColorRole::TextPrimary | ColorRole::AccentText
-        ),
-        time_link: line.time.role == ColorRole::AccentText,
-    }
-}
-
-/// Sets every hover card property from the model at the window's `scale` (bars W 296, rowH 11,
-/// calm fill TextPrimary). A meter block's `tone` is its bar's fill role (Caution → caution,
-/// Critical → critical, Stale → stale, else calm). Shows everything (`also-visible` = every
-/// line, the sentence on); the window then drops lines that do not fit (R§8.1).
-pub fn set_hover_card(window: &ui::HoverCard, model: &HoverCardModel, scale: f64) {
-    window.set_header_glyph(severity_glyph(model.header.glyph));
-    window.set_title_text(wrapping(&model.header.title));
-    window.set_sentence(wrapping(&model.sentence));
-    window.set_show_sentence(true);
-    window.set_services(model_rc(
-        model
-            .services
-            .iter()
-            .map(|s| ui::CardServiceData {
-                glyph: glyph_data(&s.glyph),
-                name: s.name.as_str().into(),
-                plan: s.plan.as_deref().unwrap_or_default().into(),
-                age: s.age.as_str().into(),
-                meters: model_rc(s.meters.iter().map(|m| card_meter_data(m, scale)).collect()),
-            })
-            .collect(),
-    ));
-    match &model.also {
-        Some(also) => {
-            window.set_also_header(also.header.as_str().into());
-            window.set_also(model_rc(also.lines.iter().map(also_line_data).collect()));
-            window.set_also_visible(i32::try_from(also.lines.len()).unwrap_or(i32::MAX));
-            window.set_also_more(also.more.as_deref().unwrap_or_default().into());
-        }
-        None => {
-            window.set_also_header(SharedString::new());
-            window.set_also(model_rc(Vec::new()));
-            window.set_also_visible(0);
-            window.set_also_more(SharedString::new());
-        }
-    }
-    window.set_uia_name(model.uia_name.as_str().into());
-}
-
-/// An ARGB colour as a Slint colour.
-fn color(c: Argb) -> slint::Color {
-    slint::Color::from_argb_u8(c.a(), c.r(), c.g(), c.b())
-}
-
-/// Sets a window's `Theme` global from the theme (each window has its own global instance). The
-/// flyout and the hover card follow the Windows mode (`SystemUsesLightTheme`, F§1.1, R§0).
-pub fn set_theme(global: &ui::Theme<'_>, theme: &ThemeInfo) {
-    // A Lastdrop theme's colours (themes-spec §1): `has-*` and the colour per role.
-    let custom = &theme.custom;
-    let role = |r: ColorRole| (custom.color(r).is_some(), color(palette::resolve(r, theme)));
-    let (has, c) = role(ColorRole::TextPrimary);
-    global.set_has_text_primary(has);
-    global.set_custom_text_primary(c);
-    let (has, c) = role(ColorRole::TextSecondary);
-    global.set_has_text_secondary(has);
-    global.set_custom_text_secondary(c);
-    let (has, c) = role(ColorRole::Track);
-    global.set_has_track(has);
-    global.set_custom_track(c);
-    let (has, c) = role(ColorRole::Caution);
-    global.set_has_caution(has);
-    global.set_custom_caution(c);
-    let (has, c) = role(ColorRole::Critical);
-    global.set_has_critical(has);
-    global.set_custom_critical(c);
-    let (has, c) = role(ColorRole::Success);
-    global.set_has_success(has);
-    global.set_custom_success(c);
-    let (has, c) = role(ColorRole::FlyoutCardBackground);
-    global.set_has_card_fill(has);
-    global.set_custom_card_fill(c);
-    let (has, c) = role(ColorRole::FlyoutCardStroke);
-    global.set_has_card_stroke(has);
-    global.set_custom_card_stroke(c);
-    let (has, c) = role(ColorRole::Divider);
-    global.set_has_divider(has);
-    global.set_custom_divider(c);
-    let (has, c) = role(ColorRole::BadgeFill);
-    global.set_has_badge_fill(has);
-    global.set_custom_badge_fill(c);
-    // Its layout (themes-spec §2).
-    use lastdrop_core::theme::WidgetId;
-    global.set_show_plan(custom.shown(WidgetId::Plan));
-    global.set_show_age(custom.shown(WidgetId::Age));
-    global.set_show_spark(custom.shown(WidgetId::Sparkline));
-    global.set_show_resets(custom.shown(WidgetId::Resets));
-    global.set_show_bars(custom.shown(WidgetId::Bars));
-    global.set_show_trouble(custom.shown(WidgetId::Trouble));
-    global.set_header_order(ModelRc::new(VecModel::from(
-        custom.header.map(i32::from).to_vec(),
-    )));
-    global.set_compact(custom.compact);
-    global.set_dark(theme.taskbar_dark);
-    global.set_high_contrast(theme.high_contrast.is_some());
-    global.set_accent_fill(color(palette::resolve(ColorRole::AccentFill, theme)));
-    global.set_accent_text(color(palette::resolve(ColorRole::AccentText, theme)));
-    if let Some(hc) = theme.high_contrast {
-        global.set_hc_window(color(hc.window));
-        global.set_hc_window_text(color(hc.window_text));
-        global.set_hc_highlight(color(hc.highlight));
-        global.set_hc_highlight_text(color(hc.highlight_text));
-        global.set_hc_gray_text(color(hc.gray_text));
-        global.set_hc_hotlight(color(hc.hotlight));
-    }
-}
-
-/// The tray icon image for `model` at the taskbar's `dpi` (`lastdrop_win::trayicon::render`).
-pub fn tray_icon_image(
-    model: &TrayModel,
-    dpi: u32,
-    theme: &ThemeInfo,
-    render: &RenderFactory,
-) -> Result<TrayImage, AppError> {
-    let size = lastdrop_win::trayicon::icon_size(dpi);
-    Ok(lastdrop_win::trayicon::render(model, size, theme, render)?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use lastdrop_core::grammar::English;
-    use lastdrop_core::model::{AccountKey, MeterId, ProviderId};
-
-    #[test]
-    fn a_wrapping_text_keeps_its_no_break_spaces_together() {
-        let kept = "\u{2005}\u{2060}";
-        assert_eq!(
-            wrapping("Claude\u{A0}: seit 47\u{A0}min").as_str(),
-            format!("Claude{kept}: seit 47{kept}min")
-        );
-        assert_eq!(
-            wrapping("runs out in 11 min").as_str(),
-            "runs out in 11 min"
-        );
-
-        // The German last credit's title, which wrapped between `11` and `min`.
-        let demo = crate::demo::Demo::scenario(false, crate::demo::Scenario::LastCredit)
-            .in_language(lastdrop_core::grammar::Language::German);
-        let title = demo.hover_card().header.title;
-        assert!(title.ends_with("11\u{A0}min"), "{title}");
-        assert!(wrapping(&title).ends_with(&format!("11{kept}min")));
-    }
 
     #[test]
     fn minute_tick_is_the_next_boundary_plus_250_ms() {
@@ -2857,105 +1636,5 @@ mod tests {
             until: Some("2026-10-10T10:42:00Z".parse().expect("valid")),
         });
         assert!(!s.paused_at(now));
-    }
-
-    #[test]
-    fn pins_keep_at_most_two_in_the_order_picked() {
-        let key = |m: &str| MeterKey {
-            provider: ProviderId::Claude,
-            account: AccountKey::primary(),
-            meter: MeterId::new(m),
-        };
-        let mut pins = Vec::new();
-        toggle_in(&mut pins, key("a"));
-        toggle_in(&mut pins, key("b"));
-        toggle_in(&mut pins, key("c"));
-        assert_eq!(pins, [key("b"), key("c")]);
-        toggle_in(&mut pins, key("b"));
-        assert_eq!(pins, [key("c")]);
-    }
-
-    #[test]
-    fn glyphs_join_their_paths() {
-        let codex = glyph_data(&ProviderGlyph::Drawn(ProviderId::Codex));
-        assert!(codex.commands.contains("M3.35 4.35"));
-        assert!(codex.commands.starts_with("M3.2 1.4H8.8"));
-        assert!((codex.stroke - 1.05).abs() < 1e-6);
-        assert!(codex.round_caps && codex.round_joins);
-        let mono = glyph_data(&ProviderGlyph::Monogram("Cu".to_owned()));
-        assert_eq!(mono.monogram.as_str(), "Cu");
-        assert!(mono.commands.is_empty());
-    }
-
-    #[test]
-    fn device_rounding_is_half_up() {
-        assert_eq!(device(360.0, 1.25), 450);
-        assert_eq!(device(478.0, 1.5), 717);
-        assert_eq!(device(55.0, 1.5), 83);
-        assert_eq!(device(0.5, 1.0), 1);
-    }
-
-    #[test]
-    fn flyout_height_is_capped_by_the_space() {
-        let monitor = |h: i32, dpi: u32| MonitorInfo {
-            monitor: Rect {
-                left: 0,
-                top: 0,
-                right: 1920,
-                bottom: h + 48,
-            },
-            work: Rect {
-                left: 0,
-                top: 0,
-                right: 1920,
-                bottom: h,
-            },
-            dpi,
-        };
-        let icon = Anchor::Rect(Rect {
-            left: 1780,
-            top: 1040,
-            right: 1812,
-            bottom: 1072,
-        });
-        let space = |m: &MonitorInfo, avoid: Option<Rect>| {
-            let width = device(f64::from(FLYOUT_W), f64::from(m.dpi) / 96.0);
-            flyout_pos::flyout_max_height(icon, width, m, TaskbarEdge::Bottom, avoid)
-        };
-        let full = monitor(1032, 96);
-        assert_eq!(flyout_height(478.0, space(&full, None), 96), 478.0);
-        assert_eq!(flyout_height(700.0, space(&full, None), 96), 560.0);
-        // A 500 px work area: 500 − 24.
-        let short = monitor(500, 96);
-        assert_eq!(flyout_height(700.0, space(&short, None), 96), 476.0);
-        // At 150 % the work area is 1032 / 1.5 = 688 logical px.
-        let scaled = monitor(1032, 144);
-        assert_eq!(flyout_height(700.0, space(&scaled, None), 144), 560.0);
-        // A readout floating 4 px above the taskbar, under the flyout: the flyout ends 12 px above
-        // it, so a 500 px work area leaves 500 − 4 − 40 − 24 = 432.
-        let floating = Rect {
-            left: 1620,
-            top: 456,
-            right: 1796,
-            bottom: 496,
-        };
-        assert_eq!(
-            flyout_height(700.0, space(&short, Some(floating)), 96),
-            432.0
-        );
-        // At 125 % a space of 701 device px is 560.8 logical px: floored, so the window (rounded
-        // to device px) cannot grow past the space.
-        assert_eq!(flyout_height(700.0, 701, 120), 560.0);
-        assert_eq!(flyout_height(700.0, 601, 120), 480.0);
-        assert!(device(f64::from(flyout_height(700.0, 601, 120)), 1.25) <= 601);
-
-        // The layout an open flyout is placed again with when the readout starts floating
-        // under it: its bottom edge moves 12 px above the readout, and it gets shorter.
-        let (height, docked) = flyout_layout(700.0, icon, &short, TaskbarEdge::Bottom, None);
-        assert_eq!((height, docked.bottom), (476.0, 488));
-        let (height, clear) =
-            flyout_layout(700.0, icon, &short, TaskbarEdge::Bottom, Some(floating));
-        assert_eq!((height, clear.bottom), (432.0, floating.top - 12));
-        assert!(clear.top >= short.work.top + 12);
     }
 }

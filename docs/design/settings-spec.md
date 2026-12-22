@@ -4,7 +4,7 @@ Implementation spec (`S§`). Companions: [accounts-spec.md](accounts-spec.md) (a
 the accounts in the window), [readout-spec.md](readout-spec.md) (`R§`; R§4.3 pinned meters,
 R§10 the tray menu's deep link), [notifications-spec.md](notifications-spec.md) (`N§2`),
 [themes-spec.md](themes-spec.md) (Theme Studio), [custom-services-spec.md](custom-services-spec.md)
-(described services). Code: `crates/app/ui/settings.slint` and
+(described services). Code: `crates/app/ui/settings.slint`, `settings_parts.slint` and
 `settings_controls.slint` (§2–§4), `lastdrop_app::settings_window` (§2–§5, §7),
 `lastdrop_app::settings_edits` (§5), `lastdrop_app::settings_sync` and
 `lastdrop_win::named_lock` (§6).
