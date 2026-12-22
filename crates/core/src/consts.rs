@@ -89,7 +89,7 @@ pub const BAL_CRIT_DAYS: f64 = 2.0;
 /// Balance CRITICAL leaves at `days_left ≥ 2.5` (R§3.7).
 pub const BAL_CRIT_EXIT_DAYS: f64 = 2.5;
 
-/// `BAL_SPAN` = 7 d (R§3.6): burn = sum of decreases over the last 7 days / 7.
+/// `BAL_SPAN` = 7 d (R§3.6): burn = decreases over the last 7 days, per day the history covers.
 pub const BAL_SPAN: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// `BAL_MIN_HISTORY` = 48 h (R§3.6): a balance forecast needs history covering at least 48 h.

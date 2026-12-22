@@ -198,6 +198,9 @@ pub struct MeterRowModel {
 pub struct BalanceBodyModel {
     /// The meter.
     pub key: MeterKey,
+    /// Meter `name`: in the card's menu, and above the amount where the card shows more than one
+    /// meter ([`CardBody::names_balances`]).
+    pub name: String,
     /// Locale-grouped amount (`1,240`), Display 20/28 semibold.
     pub amount: String,
     /// Provider unit (`credits`), Text 14/20 TextSecondary.
@@ -214,13 +217,21 @@ pub struct BalanceBodyModel {
     pub a11y: String,
 }
 
-/// The body of a card.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum CardBody {
+/// The body of a card: its limits, then its balances. Most services have one or the other; a
+/// described service can have both.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CardBody {
     /// Window meters in provider order (hidden meters omitted, F§2.2).
-    Meters(Vec<MeterRowModel>),
-    /// A balance service.
-    Balance(BalanceBodyModel),
+    pub meters: Vec<MeterRowModel>,
+    /// Balances in provider order (hidden ones omitted).
+    pub balances: Vec<BalanceBodyModel>,
+}
+
+impl CardBody {
+    /// Whether the balances say their name: an amount alone on its card needs none.
+    pub fn names_balances(&self) -> bool {
+        self.meters.len() + self.balances.len() > 1
+    }
 }
 
 /// What a sparkline counts (F§6).
@@ -985,6 +996,7 @@ fn balance_body(a: &Assessment, service: &ServiceEval, cx: &TextContext<'_>) -> 
     let Some(b) = balance(a) else {
         return BalanceBodyModel {
             key: a.key.clone(),
+            name: a.names.name.clone(),
             amount: s.template(Msg::NoReset).to_owned(),
             // No amount yet (`–`): the plural of a count of several.
             unit: unit_word(&Unit::Credits, 2.0, s),
@@ -1040,6 +1052,7 @@ fn balance_body(a: &Assessment, service: &ServiceEval, cx: &TextContext<'_>) -> 
     };
     BalanceBodyModel {
         key: a.key.clone(),
+        name: a.names.name.clone(),
         amount: amount_text,
         unit,
         forecast,
@@ -1063,10 +1076,17 @@ fn card(service: &ServiceEval, history: &dyn HistoryView, cx: &TextContext<'_>) 
     } else {
         last.map(|t| age_long(t, cx)).unwrap_or_default()
     };
-    let windows: Vec<&Assessment> = service.meters.iter().filter(|a| !a.is_balance()).collect();
-    let body = match service.meters.iter().find(|a| a.is_balance()) {
-        Some(b) if windows.is_empty() => CardBody::Balance(balance_body(b, service, cx)),
-        _ => CardBody::Meters(windows.iter().map(|a| meter_row(a, service, cx)).collect()),
+    let (balances, windows): (Vec<&Assessment>, Vec<&Assessment>) =
+        service.meters.iter().partition(|a| a.is_balance());
+    let body = CardBody {
+        meters: windows
+            .into_iter()
+            .map(|a| meter_row(a, service, cx))
+            .collect(),
+        balances: balances
+            .into_iter()
+            .map(|a| balance_body(a, service, cx))
+            .collect(),
     };
     let a11y = if service.loading {
         svc.clone()
@@ -1132,7 +1152,7 @@ pub struct CardModel {
     pub age: String,
     /// Message line (F§4.3).
     pub message: Option<MessageLine>,
-    /// Meters or balance.
+    /// Limits and balances.
     pub body: CardBody,
     /// Sparkline.
     pub spark: SparkModel,

@@ -557,7 +557,7 @@ pub fn claude_tokens(now: Timestamp) -> lastdrop_core::tokens::TokenLog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lastdrop_core::flyout::{CardBody, RightKind};
+    use lastdrop_core::flyout::RightKind;
 
     #[test]
     fn matches_the_mock_reference_content() {
@@ -570,9 +570,7 @@ mod tests {
         let claude = &flyout.cards[0];
         assert_eq!(claude.plan.as_deref(), Some("Max"));
         assert_eq!(claude.age, "1 min ago");
-        let CardBody::Meters(rows) = &claude.body else {
-            panic!("Claude has window meters");
-        };
+        let rows = &claude.body.meters;
         let shown: Vec<(&str, &str, &str)> = rows
             .iter()
             .map(|r| (r.name.as_str(), r.value.as_str(), r.right.text.as_str()))
@@ -590,11 +588,9 @@ mod tests {
                 .all(|r| r.right.kind == RightKind::Reset && r.line.is_none())
         );
         assert_eq!(flyout.cards[1].age, "2 min ago");
-        let CardBody::Meters(codex) = &flyout.cards[1].body else {
-            panic!("Codex has window meters");
-        };
+        let codex = &flyout.cards[1].body.meters;
         assert_eq!(codex[0].right.text, "Resets Fri 14:26");
-        let CardBody::Balance(b) = &flyout.cards[2].body else {
+        let [b] = &flyout.cards[2].body.balances[..] else {
             panic!("Meshy is a balance");
         };
         assert_eq!(b.amount, "1,240");
@@ -612,9 +608,7 @@ mod tests {
     fn scenarios_show_their_trouble() {
         let warning = Demo::scenario(false, Scenario::Warning).flyout();
         assert_eq!(warning.verdict.text, "Claude 5-hour runs out at 15:18");
-        let CardBody::Meters(rows) = &warning.cards[0].body else {
-            panic!("Claude has window meters");
-        };
+        let rows = &warning.cards[0].body.meters;
         assert_eq!(rows[0].right.kind, RightKind::Say);
         assert_eq!(rows[0].right.text, "Out 15:18");
         assert!(rows[0].line.is_some());
@@ -654,9 +648,7 @@ mod tests {
         assert_eq!(flyout.history_name, "Användningshistorik");
         let claude = &flyout.cards[0];
         assert_eq!(claude.age, "för 1 min sedan");
-        let CardBody::Meters(rows) = &claude.body else {
-            panic!("Claude has window meters");
-        };
+        let rows = &claude.body.meters;
         let shown: Vec<(&str, &str, &str)> = rows
             .iter()
             .map(|r| (r.name.as_str(), r.value.as_str(), r.right.text.as_str()))
@@ -673,7 +665,7 @@ mod tests {
                 ("Vecka · Fable", "18\u{202F}%", "Återställs mån 09:00"),
             ]
         );
-        let CardBody::Balance(b) = &flyout.cards[2].body else {
+        let [b] = &flyout.cards[2].body.balances[..] else {
             panic!("Meshy is a balance");
         };
         assert_eq!(b.amount, "1\u{202F}240");
@@ -686,9 +678,7 @@ mod tests {
             warning.verdict.text,
             "5-timmarsgränsen för Claude tar slut 15:18"
         );
-        let CardBody::Meters(rows) = &warning.cards[0].body else {
-            panic!("Claude has window meters");
-        };
+        let rows = &warning.cards[0].body.meters;
         assert_eq!(rows[0].right.text, "Slut 15:18");
         let stale = sv(Scenario::Stale).flyout();
         assert_eq!(stale.verdict.text, "Claude: ingen avläsning på 47 min");
@@ -726,9 +716,7 @@ mod tests {
     fn shown_in(language: Language) -> Shown {
         let demo = |scenario| Demo::scenario(false, scenario).in_language(language);
         let flyout = demo(Scenario::Normal).flyout();
-        let CardBody::Meters(rows) = &flyout.cards[0].body else {
-            panic!("Claude has window meters");
-        };
+        let rows = &flyout.cards[0].body.meters;
         let rows = rows
             .iter()
             .map(|r| {
@@ -741,7 +729,7 @@ mod tests {
                 )
             })
             .collect();
-        let CardBody::Balance(b) = &flyout.cards[2].body else {
+        let [b] = &flyout.cards[2].body.balances[..] else {
             panic!("Meshy is a balance");
         };
         let balance = (
@@ -750,9 +738,7 @@ mod tests {
             b.until.clone().unwrap_or_default(),
         );
         let warning = demo(Scenario::Warning).flyout();
-        let CardBody::Meters(warning_rows) = &warning.cards[0].body else {
-            panic!("Claude has window meters");
-        };
+        let warning_rows = &warning.cards[0].body.meters;
         let card = demo(Scenario::Normal).hover_card();
         Shown {
             verdict: flyout.verdict.text,
@@ -994,7 +980,7 @@ mod tests {
         for (language, unit, label, sentence, left) in shown {
             let demo = Demo::scenario(false, Scenario::LastCredit).in_language(language);
             let flyout = demo.flyout();
-            let CardBody::Balance(b) = &flyout.cards[2].body else {
+            let [b] = &flyout.cards[2].body.balances[..] else {
                 panic!("Meshy is a balance");
             };
             assert_eq!((b.amount.as_str(), b.unit.as_str()), ("1", unit));

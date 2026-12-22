@@ -8,8 +8,7 @@ use crate::consts::{BAL_MIN_HISTORY, BAL_REF_LOOKBACK, BAL_SPAN, BAL_TOPUP_MIN_S
 use crate::model::TopUp;
 use crate::util::{add, duration_from_hours, sub};
 
-/// Days in `BAL_SPAN` (`burn = sum of decreases over the last 7 days / 7`).
-const BAL_SPAN_DAYS: f64 = 7.0;
+const SECONDS_PER_DAY: f64 = 86_400.0;
 
 /// The history with the current reading appended when the history does not end with it (the
 /// app records the reading before evaluating, tests may not). An iterator, so the history (30
@@ -49,8 +48,8 @@ pub struct BalanceStats {
     pub reference: f64,
     /// `u = 1 − balance / ref`: share of the last top-up spent, drawn like a window fill.
     pub used_share: f64,
-    /// `burn`: sum of decreases over the last 7 days / 7, units per day; increases (top-ups)
-    /// ignored. `0.0` without decreases.
+    /// `burn`: sum of decreases over the last 7 days, per day of them that the history covers
+    /// ([`burn_per_day`]); increases (top-ups) ignored. `0.0` without decreases.
     pub burn_per_day: f64,
     /// `valid = history covers ≥ 48 h` (`BAL_MIN_HISTORY`).
     pub valid: bool,
@@ -103,19 +102,26 @@ fn reference_of(
 }
 
 /// `burn` (R§3.6): sum of decreases between consecutive samples in the last 7 days
-/// (`BAL_SPAN`) divided by 7, units per day; increases are ignored.
+/// (`BAL_SPAN`), divided by the days of them that the history covers: 7, or fewer in a balance's
+/// first week, but never fewer than a forecast needs (`BAL_MIN_HISTORY`). Units per day; increases
+/// are ignored.
 pub fn burn_per_day(history: &[Sample], now: Timestamp) -> f64 {
     burn_of(history.iter().copied(), now)
 }
 
 /// [`burn_per_day`] over any ascending run of samples.
-fn burn_of(samples: impl Iterator<Item = Sample>, now: Timestamp) -> f64 {
+fn burn_of(samples: impl Iterator<Item = Sample> + Clone, now: Timestamp) -> f64 {
     let since = sub(now, BAL_SPAN);
+    let covered = samples
+        .clone()
+        .next()
+        .map_or(BAL_SPAN, |first| now.duration_since(first.t))
+        .clamp(BAL_MIN_HISTORY, BAL_SPAN);
     let spent: f64 = pairs(samples)
         .filter(|(a, b)| a.t >= since && b.t <= now)
         .map(|(a, b)| (a.value - b.value).max(0.0))
         .sum();
-    spent / BAL_SPAN_DAYS
+    spent / (covered.as_secs_f64() / SECONDS_PER_DAY)
 }
 
 /// All of R§3.6 for the current balance and its history (ascending, may include the current
@@ -220,6 +226,30 @@ mod tests {
     }
 
     #[test]
+    fn the_first_week_counts_the_days_it_has() {
+        // 100 units a day from the start: the same burn and forecast on every day of the week.
+        let h: Vec<Sample> = (0..=9)
+            .map(|d| Sample::balance(day(d), 2000.0 - 100.0 * d as f64))
+            .collect();
+        for d in 2..=9usize {
+            let left = h[d].value;
+            let s = balance_stats(left, None, &h[..=d], day(d as i64));
+            assert!((s.burn_per_day - 100.0).abs() < 1e-9, "day {d}: {s:?}");
+            let days = s.days_left.expect("a forecast from 48 h");
+            assert!((days - left / 100.0).abs() < 1e-9, "day {d}: {s:?}");
+        }
+        // Before there is a forecast, a single drop is not taken for a day's use.
+        let s = balance_stats(
+            1900.0,
+            None,
+            &h[..1],
+            add(day(0), SignedDuration::from_hours(1)),
+        );
+        assert!((s.burn_per_day - 50.0).abs() < 1e-9);
+        assert_eq!(s.days_left, None);
+    }
+
+    #[test]
     fn short_history_or_no_burn_has_no_forecast() {
         let short = [Sample::balance(day(0), 100.0)];
         let s = balance_stats(
@@ -256,7 +286,7 @@ mod tests {
         assert_eq!(balance_reference(1500.0, None, &h, day(4)), 1500.0);
         // A history that ends with the current amount gets nothing appended.
         let s = balance_stats(800.0, None, &h, day(5));
-        assert!((s.burn_per_day - 200.0 / 7.0).abs() < 1e-9);
+        assert!((s.burn_per_day - 200.0 / 5.0).abs() < 1e-9);
         assert_eq!(s.reference, 1000.0);
     }
 

@@ -209,6 +209,8 @@ Trouble line  margin-top 4, 12/16 TextSecondary, one line, ellipsis (only in the
 ### 4.5 Balance body (Meshy and declarative balance providers)
 
 ```
+Row 20:  [name, ellipsis]            (only where the card shows more than this one meter)
+2
 Row 28:  [amount 20/28] 6 [unit 14/20] ............ [forecast 14/20]
 2
 Row 16:  [spent · burn 12/16, ellipsis] ........... 8 [until 12/16]
@@ -216,14 +218,16 @@ Row 16:  [spent · burn 12/16, ellipsis] ........... 8 [until 12/16]
 
 | Part | Spec |
 |---|---|
+| Name | meter `name`, Segoe UI Variable Text 14/20, TextPrimary; omitted when the balance is alone on its card |
 | Amount | locale-grouped number (`1,240`), Segoe UI Variable Display 20/28 semibold, TextPrimary; baseline-aligned with the unit |
 | Unit | provider unit (`credits`), Segoe UI Variable Text 14/20, TextSecondary |
 | Forecast | Segoe UI Variable Text 14/20, TextPrimary, right-aligned: `≈ 9 days left` / `≈ 20 hours left` / `≈ 6 weeks left` / `More than 8 weeks left` / `No use in 7 days` / `Not enough history yet` (< 48 h); thresholds and flooring as R§5.5 (`< 2 days` → hours, `< 14 days` → days, `< 63 days` → weeks; below an hour the countdown's minutes, `≈ 11 minutes left`, so it agrees with the verdict's `runs out in 11 min`). WARNING/CRITICAL: severity glyph 12 + 4 + semibold. EXHAUSTED: ● `Empty` |
 | Spent · burn | `62% of last top-up used · 136 a day` (TextSecondary). The percentage is the readout's value for this meter (R§3.6), so the number in the taskbar is always findable here; ` · 136 a day` is omitted without a forecast. Left-aligned, ellipsis (it yields to Until) |
 | Until | `until ≈ Mon 19 Oct` (TextSecondary), 8 px from the left part, never cut; omitted without a forecast and when EXHAUSTED (the burn stays: it says how fast a top-up goes). Where the full spent · burn text and Until do not fit side by side (a long language), Until takes a 16 px row of its own under them, right-aligned |
 
-Rules for `days_left`, burn and severity: R§3.6–3.7 (warning < 7 days, critical < 2 days). A balance card has no bar:
-there is no window, so there is no pace to show.
+Rules for `days_left`, burn and severity: R§3.6–3.7 (warning < 7 days, critical < 2 days). A balance has no bar:
+there is no window, so there is no pace to show. A described service can have limits and balances: the meter rows come
+first, then each balance, 8 apart.
 
 ## 5. Footer
 

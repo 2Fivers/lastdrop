@@ -33,13 +33,25 @@ export struct PinData {
     pinned: bool,
 }
 
+// One balance (F§4.5). name: empty when the card has nothing else to tell it from; forecast (+
+// forecast-tone glyph); burn (BalanceBodyModel.spent: the "spent · burn" line); a11y: F§10's
+// balance body text.
+export struct BalanceData {
+    name: string,
+    amount: string,
+    unit: string,
+    forecast: string,
+    forecast-tone: Tone,
+    burn: string,
+    until: string,
+    a11y: string,
+}
+
 // One service card (F§4). glyph: the provider glyph (GlyphData, 12 × 12 grid).
 // msg-kind (lastdrop_core::flyout::MessageKind + 1): 0 none, 1 offline, 2 not answering,
 // 3 sign-in (info glyph + link Open sign-in…), 4 paused (link Resume), 5 first fetch failed
 // (critical glyph + link Retry), 6 API key missing (info glyph + link Enter key…). msg-text starts
-// with its separator. Balance cards: is-balance, amount, unit, forecast (+ forecast-tone glyph),
-// burn (BalanceBodyModel.spent: the "spent · burn" line), until, balance-a11y (F§10 balance body
-// text). menu-refresh: `Refresh Claude` (card menu); has-usage-page enables `Open usage page`;
+// with its separator. meters: the limits, balances: the balances under them. menu-refresh: `Refresh Claude` (card menu); has-usage-page enables `Open usage page`;
 // pins: the card's meters for `Show in taskbar readout ▸`.
 export struct CardData {
     glyph: GlyphData,
@@ -51,14 +63,7 @@ export struct CardData {
     msg-text: string,
     msg-action: string,
     meters: [MeterData],
-    is-balance: bool,
-    amount: string,
-    unit: string,
-    forecast: string,
-    forecast-tone: Tone,
-    burn: string,
-    until: string,
-    balance-a11y: string,
+    balances: [BalanceData],
     spark: SparkData,
     a11y: string,
     menu-refresh: string,
@@ -200,16 +205,28 @@ component MeterRow inherits VerticalLayout {
 
 // F§4.5: row 28 (amount 20/28, 6, unit 14/20, forecast right), 2, row 16 (spent · burn, 8, until).
 // Where spent · burn and until do not fit side by side (a long language), until takes a row of
-// its own under them, right-aligned, so neither is cut.
+// its own under them, right-aligned, so neither is cut. A name row 20 comes first where the card
+// shows more than this balance.
 component BalanceBody inherits VerticalLayout {
-    in property <CardData> data;
+    in property <BalanceData> data;
     // The card's inner width (F§4.1: 310, a compact theme 318).
     property <length> row-width: Theme.compact ? 318px : 310px;
     property <bool> until-beside: burn-text.preferred-width + 8px + until-probe.preferred-width
         <= root.row-width;
     spacing: 2px;
     accessible-role: text;
-    accessible-label: root.data.balance-a11y;
+    accessible-label: root.data.name == "" ? root.data.a11y : root.data.name + ", " + root.data.a11y;
+
+    if root.data.name != "": Text {
+        height: 20px;
+        text: root.data.name;
+        font-family: Theme.font-text;
+        font-size: 14px;
+        color: Theme.text-primary;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
 
     // Baselines of the 20/28 amount, the 14/20 unit and the 14/20 forecast line up: the 14 px
     // texts sit in a 20 px box whose bottom is 3 px above the row's bottom (the 28 px box's
@@ -567,18 +584,15 @@ export component ServiceCard inherits Rectangle {
                         }
                     }
                 }
-                // Body (F§2): margin-top 10, meters 8 apart.
+                // Body (F§2): margin-top 10, meters and balances 8 apart.
                 VerticalLayout {
                     padding-top: Theme.compact ? 6px : 10px;
                     spacing: Theme.compact ? 4px : 8px;
-                    if !root.data.is-balance: VerticalLayout {
-                        spacing: Theme.compact ? 4px : 8px;
-                        for meter in root.data.meters: MeterRow {
-                            data: meter;
-                        }
+                    for meter in root.data.meters: MeterRow {
+                        data: meter;
                     }
-                    if root.data.is-balance: BalanceBody {
-                        data: root.data;
+                    for balance in root.data.balances: BalanceBody {
+                        data: balance;
                     }
                 }
             }

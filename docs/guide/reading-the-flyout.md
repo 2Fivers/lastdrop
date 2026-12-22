@@ -125,10 +125,9 @@ or with old numbers.
 
 ### Burn rate
 
-For a balance, the burn rate is how much it went down over the last 7 days, divided by 7. Top-ups
-are left out. *≈ 3 weeks left* is the balance divided by that rate. It needs two days of history
-before Lastdrop shows it. In the first week the 7 days are not full yet, so the rate reads low and
-the time left reads long.
+For a balance, the burn rate is how much it went down over the last 7 days, divided by 7 (in the
+first week, by the days there are). Top-ups are left out. *≈ 3 weeks left* is the balance divided by that rate. It needs two days of history
+before Lastdrop shows it, and is steadier once there are seven.
 
 A balance turns amber when less than 7 days are left and red when less than 2 days are left.
 
