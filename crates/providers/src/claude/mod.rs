@@ -318,12 +318,10 @@ impl ClaudeProvider {
 
         if ctx.remaining().is_zero() {
             // No request, so no rest either.
-            let timed_out = FetchError::Transient {
-                from,
-                detail: "timed out".to_owned(),
-                retry_after: None,
-            };
-            return (outcome(Err(timed_out), false, plan), memory);
+            return (
+                outcome(Err(FetchError::timed_out(from)), false, plan),
+                memory,
+            );
         }
         let mut result = oauth::send(ctx, &token);
         drop(token);

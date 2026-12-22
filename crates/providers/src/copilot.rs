@@ -29,9 +29,10 @@ use lastdrop_core::secret::SecretString;
 use serde_json::{Map, Value};
 
 use crate::account::AccountSource;
+use crate::api::{self, number_in};
 use crate::error::FetchError;
 use crate::fingerprint::file_fingerprint;
-use crate::io::{HeaderValue, HttpRequest, HttpResponse, Method, SpawnSpec, TerminalCommand};
+use crate::io::{HttpRequest, HttpResponse, SpawnSpec, TerminalCommand};
 use crate::{FetchContext, Provider};
 
 /// The quota endpoint (GET).
@@ -149,20 +150,9 @@ impl Provider for CopilotProvider {
                 detail: "not a Copilot account".to_owned(),
             });
         };
-        let result = gh_token(ctx, config_dir).and_then(|token| {
-            let timeout = TIMEOUT.min(ctx.remaining());
-            if timeout.is_zero() {
-                return Err(timed_out());
-            }
-            let response = ctx.http.request(&request(&token, timeout));
-            drop(token);
-            response
-                .map_err(|e| FetchError::from_http(SOURCE, &e))
-                .and_then(|r| {
-                    log::debug!("copilot: user HTTP {}", r.status);
-                    interpret(&r, ctx.clock.now())
-                })
-        });
+        let result = gh_token(ctx, config_dir)
+            .and_then(|token| api::send(ctx, SOURCE, TIMEOUT, move |t| request(&token, t)))
+            .and_then(|r| interpret(&r, ctx.clock.now()));
         match result {
             Ok(usage) => {
                 if usage.quotas.is_empty() {
@@ -274,14 +264,6 @@ pub fn token_spec(gh: &Path, config_dir: &Path) -> SpawnSpec {
     }
 }
 
-fn timed_out() -> FetchError {
-    FetchError::Transient {
-        from: SOURCE,
-        detail: "timed out".to_owned(),
-        retry_after: None,
-    }
-}
-
 /// The GitHub CLI's token for github.com. No gh → Unavailable; gh signed out (it prints nothing
 /// to stdout) → Auth; no answer in time → Transient.
 fn gh_token(ctx: &FetchContext<'_>, config_dir: &Path) -> Result<SecretString, FetchError> {
@@ -292,7 +274,7 @@ fn gh_token(ctx: &FetchContext<'_>, config_dir: &Path) -> Result<SecretString, F
     };
     let timeout = TOKEN_TIMEOUT.min(ctx.remaining());
     if timeout.is_zero() {
-        return Err(timed_out());
+        return Err(FetchError::timed_out(SOURCE));
     }
     let mut child = ctx
         .spawner
@@ -327,7 +309,7 @@ fn gh_token(ctx: &FetchContext<'_>, config_dir: &Path) -> Result<SecretString, F
             log::info!("copilot: gh is not signed in to {HOST}");
             Err(FetchError::Auth { from: SOURCE })
         }
-        Err(e) if e.kind() == ErrorKind::TimedOut => Err(timed_out()),
+        Err(e) if e.kind() == ErrorKind::TimedOut => Err(FetchError::timed_out(SOURCE)),
         Err(_) => Err(FetchError::Transient {
             from: SOURCE,
             detail: "gh failed".to_owned(),
@@ -341,66 +323,29 @@ fn gh_token(ctx: &FetchContext<'_>, config_dir: &Path) -> Result<SecretString, F
 /// `GET USER_URL` with `Authorization: token <token>` (a secret header).
 pub fn request(token: &SecretString, timeout: Duration) -> HttpRequest {
     let auth = SecretString::new(format!("token {}", token.expose()));
-    HttpRequest {
-        method: Method::Get,
-        url: USER_URL.to_owned(),
-        headers: vec![
-            ("Authorization".to_owned(), HeaderValue::Secret(auth)),
-            (
-                "Accept".to_owned(),
-                HeaderValue::Plain("application/json".to_owned()),
-            ),
-        ],
-        body: None,
-        timeout,
-    }
+    api::get(USER_URL, "Authorization", auth, timeout)
 }
 
-/// 200 → [`parse_user`]; 401 → Auth; 404 → Unavailable (the account has no Copilot plan);
-/// 429/403 → RateLimited; 5xx → Transient; anything else → Parse (the endpoint no longer answers
-/// as it did). `Retry-After` is read relative to `now`.
+/// 404 → Unavailable (the account has no Copilot plan); otherwise [`api::body`] →
+/// [`parse_user`].
 pub fn interpret(response: &HttpResponse, now: Timestamp) -> Result<CopilotUsage, FetchError> {
-    match response.status {
-        200..=299 => parse_user(&response.body),
-        401 => Err(FetchError::Auth { from: SOURCE }),
-        404 => Err(FetchError::Unavailable {
+    if response.status == 404 {
+        return Err(FetchError::Unavailable {
             detail: "no Copilot plan on this GitHub account".to_owned(),
-        }),
-        403 | 429 => Err(FetchError::RateLimited {
-            from: SOURCE,
-            retry_after: response.retry_after(now),
-        }),
-        500..=599 => Err(FetchError::Transient {
-            from: SOURCE,
-            detail: format!("HTTP {}", response.status),
-            retry_after: response.retry_after(now),
-        }),
-        status => Err(FetchError::Parse {
-            from: SOURCE,
-            detail: format!("HTTP {status}"),
-        }),
+        });
     }
-}
-
-fn parse_error(detail: &str) -> FetchError {
-    FetchError::Parse {
-        from: SOURCE,
-        detail: detail.to_owned(),
-    }
+    parse_user(api::body(response, SOURCE, now)?)
 }
 
 /// The plan, quotas and reset of the answer. Tolerant of unknown and missing fields; a quota
 /// without a usable share is left out (never 0). Errors only when there is no `quota_snapshots`
 /// object.
 pub fn parse_user(body: &[u8]) -> Result<CopilotUsage, FetchError> {
-    let value: Value = serde_json::from_slice(body).map_err(|_| parse_error("body is not JSON"))?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| parse_error("body is not a JSON object"))?;
+    let object = api::object(body, SOURCE)?;
     let snapshots = object
         .get("quota_snapshots")
         .and_then(Value::as_object)
-        .ok_or_else(|| parse_error("missing quota_snapshots"))?;
+        .ok_or_else(|| FetchError::parse(SOURCE, "missing quota_snapshots"))?;
     let quotas = QUOTAS
         .iter()
         .filter_map(|(key, id)| {
@@ -413,14 +358,10 @@ pub fn parse_user(body: &[u8]) -> Result<CopilotUsage, FetchError> {
         })
         .collect();
     Ok(CopilotUsage {
-        plan: plan_of(object),
-        resets_at: resets_at_of(object),
+        plan: plan_of(&object),
+        resets_at: resets_at_of(&object),
         quotas,
     })
-}
-
-fn number(object: &Map<String, Value>, key: &str) -> Option<f64> {
-    object.get(key)?.as_f64().filter(|n| n.is_finite())
 }
 
 /// One quota, `None` when it is unlimited, has no entitlement, or reports no share.
@@ -428,16 +369,16 @@ fn quota_of(id: &'static str, quota: &Map<String, Value>) -> Option<Quota> {
     if quota.get("unlimited").and_then(Value::as_bool) == Some(true) {
         return None;
     }
-    let entitlement = number(quota, "entitlement").filter(|e| *e > 0.0)?;
-    let used = match number(quota, "percent_remaining") {
+    let entitlement = number_in(quota, "entitlement").filter(|e| *e > 0.0)?;
+    let used = match number_in(quota, "percent_remaining") {
         Some(percent) => (100.0 - percent) / 100.0,
         None => {
             let remaining =
-                number(quota, "quota_remaining").or_else(|| number(quota, "remaining"))?;
+                number_in(quota, "quota_remaining").or_else(|| number_in(quota, "remaining"))?;
             (entitlement - remaining) / entitlement
         }
     };
-    let overage = number(quota, "overage_count")
+    let overage = number_in(quota, "overage_count")
         .filter(|o| *o > 0.0)
         .unwrap_or(0.0);
     let used = (used + overage / entitlement).max(0.0);

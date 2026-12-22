@@ -339,13 +339,6 @@ fn classify(error: &ErrorReply) -> FetchError {
     }
 }
 
-fn parse_error(detail: &str) -> FetchError {
-    FetchError::Parse {
-        from: SourceKind::CodexAppServer,
-        detail: detail.to_owned(),
-    }
-}
-
 /// The usage in an `account/rateLimits/read` result: the `codex` bucket of
 /// `rateLimitsByLimitId` when present, else `rateLimits`.
 fn usage_from_result(result: &Value) -> Result<CodexUsage, FetchError> {
@@ -354,7 +347,7 @@ fn usage_from_result(result: &Value) -> Result<CodexUsage, FetchError> {
         .and_then(|by_id| by_id.get("codex"))
         .filter(|s| s.is_object())
         .or_else(|| result.get("rateLimits").filter(|s| s.is_object()))
-        .ok_or_else(|| parse_error("missing rateLimits"))?;
+        .ok_or_else(|| FetchError::parse(SourceKind::CodexAppServer, "missing rateLimits"))?;
     let keys = ("usedPercent", "windowDurationMins", "resetsAt");
     let usage = CodexUsage {
         primary: snapshot
@@ -373,7 +366,10 @@ fn usage_from_result(result: &Value) -> Result<CodexUsage, FetchError> {
         measured_at: None,
     };
     if usage.primary.is_none() && usage.secondary.is_none() {
-        return Err(parse_error("no rate-limit windows"));
+        return Err(FetchError::parse(
+            SourceKind::CodexAppServer,
+            "no rate-limit windows",
+        ));
     }
     Ok(usage)
 }
@@ -424,7 +420,12 @@ pub fn parse_account(line: &str, id: u64) -> Result<Option<AccountState>, FetchE
                 },
                 Some("apiKey") => AccountState::ApiKey,
                 Some(_) => AccountState::Other,
-                None => return Err(parse_error("account without a type")),
+                None => {
+                    return Err(FetchError::parse(
+                        SourceKind::CodexAppServer,
+                        "account without a type",
+                    ));
+                }
             };
             Ok(Some(state))
         }

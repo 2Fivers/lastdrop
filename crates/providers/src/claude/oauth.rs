@@ -24,9 +24,9 @@ use serde::Deserialize;
 
 use super::json::{Instant, Lenient, UsageBody, json_detail};
 use super::{ClaudeUsage, file_error};
-use crate::FetchContext;
 use crate::error::FetchError;
 use crate::io::{HeaderValue, HttpRequest, HttpResponse, Method};
+use crate::{FetchContext, api};
 
 /// The usage endpoint (GET).
 pub const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
@@ -226,27 +226,9 @@ pub fn request(token: &SecretString, timeout: Duration) -> HttpRequest {
     }
 }
 
-/// Interprets the response: 200 → [`parse`]; 401 → Auth; 429/403 → RateLimited with
-/// `Retry-After` (capped, [`HttpResponse::retry_after`]); 5xx → Transient. Any other status is a
-/// changed endpoint: Parse (`HTTP 404`), retried at the normal interval.
+/// [`api::body`] → [`parse`].
 pub fn interpret(response: &HttpResponse, now: Timestamp) -> Result<ClaudeUsage, FetchError> {
-    match response.status {
-        200..=299 => parse(&response.body),
-        401 => Err(FetchError::Auth { from: FROM }),
-        403 | 429 => Err(FetchError::RateLimited {
-            from: FROM,
-            retry_after: response.retry_after(now),
-        }),
-        status @ 500..=599 => Err(FetchError::Transient {
-            from: FROM,
-            detail: format!("HTTP {status}"),
-            retry_after: response.retry_after(now),
-        }),
-        status => Err(FetchError::Parse {
-            from: FROM,
-            detail: format!("HTTP {status}"),
-        }),
-    }
+    parse(api::body(response, FROM, now)?)
 }
 
 /// Parses the JSON body: `five_hour`, `seven_day`, and per-model weekly objects with
@@ -290,18 +272,7 @@ pub(crate) fn send(
     ctx: &FetchContext<'_>,
     token: &SecretString,
 ) -> Result<ClaudeUsage, FetchError> {
-    let timeout = TIMEOUT.min(ctx.remaining());
-    if timeout.is_zero() {
-        return Err(FetchError::Transient {
-            from: FROM,
-            detail: "timed out".to_owned(),
-            retry_after: None,
-        });
-    }
-    let response = ctx
-        .http
-        .request(&request(token, timeout))
-        .map_err(|e| FetchError::from_http(FROM, &e))?;
+    let response = api::send(ctx, FROM, TIMEOUT, |t| request(token, t))?;
     let now = ctx.clock.now();
     let mut usage = interpret(&response, now)?;
     usage.measured_at = Some(now);
