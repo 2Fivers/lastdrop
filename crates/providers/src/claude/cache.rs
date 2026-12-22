@@ -1,4 +1,4 @@
-//! Source 3: Claude Code's cached usage in `.claude.json` (read-only; the file also holds
+//! Source: Claude Code's cached usage in `.claude.json` (read-only; the file also holds
 //! account details, which are never logged or kept).
 //!
 //! Claude Code stores the last body of the usage endpoint it fetched as

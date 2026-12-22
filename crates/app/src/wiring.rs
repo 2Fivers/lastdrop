@@ -339,6 +339,7 @@ pub fn run(startup: Startup) -> Result<(), AppError> {
     }
     crate::secondary::sync(&app);
     crate::updater::plan(&app);
+    crate::updater::remove_used_installer_later();
 
     // Keep-alive windows: shown off-screen and inactive so winit creates them, then styled and
     // hidden with Win32 (F§1.1, R§8.1).
@@ -564,18 +565,11 @@ impl MenuState {
     /// The menu state of `settings` at `now`.
     pub fn of(settings: &Settings, now: Timestamp) -> MenuState {
         MenuState {
-            paused: pause_active(settings, now),
+            paused: settings.paused_at(now),
             readout_on: settings.readout.enabled,
             readout_pinned: matches!(settings.readout.content, ReadoutContent::Pinned(_)),
         }
     }
-}
-
-/// Whether `settings.pause` is in effect at `now`.
-pub fn pause_active(settings: &Settings, now: Timestamp) -> bool {
-    settings
-        .pause
-        .is_some_and(|p| p.until.is_none_or(|until| now < until))
 }
 
 /// The tray context menu (Win32 popup menu through `lastdrop_win::tray::Tray::show_menu`, dark-mode
@@ -1004,7 +998,7 @@ pub fn on_minute_tick(app: &App) {
     let mut pause_ended = false;
     {
         let mut st = app.state.borrow_mut();
-        if st.settings.pause.is_some() && !pause_active(&st.settings, now) {
+        if st.settings.pause.is_some() && !st.settings.paused_at(now) {
             st.settings.pause = None;
             pause_ended = true;
         }
@@ -2113,20 +2107,27 @@ fn update_tray(app: &App, force: bool) {
         || previous
             .as_ref()
             .is_none_or(|(m, _, _)| m.tooltip != model.tooltip);
+    // What failed is not remembered as shown, so the next evaluation sets it again.
+    let mut shown = true;
     if image_changed {
         match tray_icon_image(&model, dpi, &theme, &app.render) {
             Ok(image) => {
                 if let Err(e) = app.tray.set_image(&image) {
                     log::warn!("tray icon: {e}");
+                    shown = false;
                 }
             }
-            Err(e) => log::warn!("tray icon image: {e}"),
+            Err(e) => {
+                log::warn!("tray icon image: {e}");
+                shown = false;
+            }
         }
     }
     if tip_changed && let Err(e) = app.tray.set_tooltip(&model.tooltip) {
         log::warn!("tray tooltip: {e}");
+        shown = false;
     }
-    *app.rt.last_tray.borrow_mut() = Some((model, dpi, theme));
+    *app.rt.last_tray.borrow_mut() = shown.then_some((model, dpi, theme));
 }
 
 /// Shows the hover card for `anchor` over `rect` (R§8): builds the model, sets the window,
@@ -2845,17 +2846,17 @@ mod tests {
     fn pause_is_active_until_its_end() {
         let now: Timestamp = "2026-10-10T10:42:00Z".parse().expect("valid");
         let mut s = Settings::default();
-        assert!(!pause_active(&s, now));
+        assert!(!s.paused_at(now));
         s.pause = Some(Pause { until: None });
-        assert!(pause_active(&s, now));
+        assert!(s.paused_at(now));
         s.pause = Some(Pause {
             until: Some("2026-10-10T10:43:00Z".parse().expect("valid")),
         });
-        assert!(pause_active(&s, now));
+        assert!(s.paused_at(now));
         s.pause = Some(Pause {
             until: Some("2026-10-10T10:42:00Z".parse().expect("valid")),
         });
-        assert!(!pause_active(&s, now));
+        assert!(!s.paused_at(now));
     }
 
     #[test]

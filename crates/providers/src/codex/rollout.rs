@@ -1,4 +1,4 @@
-//! Source 2: the newest rollout file, `<codex_home>\sessions\YYYY\MM\DD\rollout-*.jsonl`; the
+//! Source: the newest rollout file, `<codex_home>\sessions\YYYY\MM\DD\rollout-*.jsonl`; the
 //! last event with `token_count.rate_limits` in its tail (offline fallback, `measured_at` = the
 //! event's time).
 //!

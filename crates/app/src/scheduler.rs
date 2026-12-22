@@ -423,9 +423,7 @@ pub fn plan_sources(
     activity: Activity,
     jitter_unit: &mut dyn FnMut() -> f64,
 ) -> Plan {
-    let paused = settings
-        .pause
-        .is_some_and(|p| p.until.is_none_or(|until| now < until));
+    let paused = settings.paused_at(now);
     let mut out = Plan {
         due: Vec::new(),
         probes: Vec::new(),

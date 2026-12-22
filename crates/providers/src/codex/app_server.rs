@@ -1,4 +1,4 @@
-//! Source 1: `codex app-server` (JSON-RPC 2.0, one JSON object per line over stdio).
+//! Source: `codex app-server` (JSON-RPC 2.0, one JSON object per line over stdio).
 //!
 //! Sequence: spawn (no window, `CODEX_HOME` set, plugins off) → `initialize` request (8 s) →
 //! `initialized` notification → `account/read` (3 s) → `account/rateLimits/read` (3 s) → end
@@ -566,7 +566,7 @@ pub fn preflight(ctx: &FetchContext<'_>, codex_home: &Path) -> Result<(), FetchE
     Ok(())
 }
 
-/// [`fetch`] with a known `codex.exe` (or `codex.cmd`): [`preflight`] → spawn → converse → kill
+/// The whole source with a known `codex.exe` (or `codex.cmd`): [`preflight`] → spawn → converse → kill
 /// (always, also on failure).
 pub fn fetch_with(
     ctx: &FetchContext<'_>,
@@ -602,17 +602,4 @@ pub fn run(
         log::warn!("codex app-server: kill failed: {e}");
     }
     Ok(result)
-}
-
-/// The whole source: find → spawn → initialize → read → kill, within the timeouts and the
-/// fetch deadline.
-pub fn fetch(
-    ctx: &FetchContext<'_>,
-    codex_home: &Path,
-    override_exe: Option<&Path>,
-) -> Result<CodexUsage, FetchError> {
-    let exe = find_codex_exe(ctx, override_exe).ok_or_else(|| FetchError::Unavailable {
-        detail: "codex.exe not found".to_owned(),
-    })?;
-    fetch_with(ctx, &exe, codex_home)
 }

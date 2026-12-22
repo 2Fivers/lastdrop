@@ -185,7 +185,7 @@ impl Bench {
         }
         let lat = self.latency.get();
         format!(
-            "{{\n  \"variant\": \"lastdrop-app-software\",\n  \"pid\": {},\n  \"t0EpochMs\": {},\n  \"partial\": {partial},\n  \"phases\": [{phases}],\n  \"showLatencyMs\": {{\"cold\": {}, \"warm\": {}}},\n  \"flyoutRectPx\": {},\n  \"trayIconRectPx\": {},\n  \"backdrop\": \"acrylic\",\n  \"renderer\": \"winit-software\",\n  \"slintVersion\": \"1.18.1\",\n  \"debugCounts\": {{\"wmPaint\": {}}},\n  \"notes\": {}\n}}\n",
+            "{{\n  \"variant\": \"lastdrop-app-software\",\n  \"pid\": {},\n  \"t0EpochMs\": {},\n  \"partial\": {partial},\n  \"phases\": [{phases}],\n  \"showLatencyMs\": {{\"cold\": {}, \"warm\": {}}},\n  \"flyoutRectPx\": {},\n  \"trayIconRectPx\": {},\n  \"backdrop\": \"acrylic\",\n  \"renderer\": \"winit-software\",\n  \"slintVersion\": \"1.19.1\",\n  \"debugCounts\": {{\"wmPaint\": {}}},\n  \"notes\": {}\n}}\n",
             std::process::id(),
             self.t0_ms,
             num(lat[0]),

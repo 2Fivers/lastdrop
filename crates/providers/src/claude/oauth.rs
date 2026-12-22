@@ -1,4 +1,4 @@
-//! Source 2: the OAuth usage endpoint with Claude Code's token.
+//! Source: the OAuth usage endpoint with Claude Code's token.
 //!
 //! Read-only use of another tool's credential: the token is read from Claude Code's
 //! `.credentials.json`, used for one request in memory, dropped. It is **never refreshed**
@@ -276,16 +276,5 @@ pub(crate) fn send(
     let now = ctx.clock.now();
     let mut usage = interpret(&response, now)?;
     usage.measured_at = Some(now);
-    Ok(usage)
-}
-
-/// The whole source: token → request → interpret. Stateless: the provider adds the 5-minute
-/// minimum, the back-off and the stop after a 401.
-pub fn fetch(ctx: &FetchContext<'_>, config_dir: &Path) -> Result<ClaudeUsage, FetchError> {
-    let credentials = read_credentials(ctx, config_dir)?;
-    let plan = credentials.plan.clone();
-    let token = credentials.usable_token(ctx.clock.now())?;
-    let mut usage = send(ctx, &token)?;
-    usage.plan = plan;
     Ok(usage)
 }

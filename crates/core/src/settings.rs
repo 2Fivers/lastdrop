@@ -600,9 +600,30 @@ pub struct Pause {
     pub until: Option<Timestamp>,
 }
 
+impl Settings {
+    /// Whether updates are paused at `now`: a pause that has ended counts as none.
+    pub fn paused_at(&self, now: Timestamp) -> bool {
+        self.pause
+            .is_some_and(|p| p.until.is_none_or(|until| now < until))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pause_ends_at_its_time_or_when_resumed() {
+        let now = Timestamp::UNIX_EPOCH;
+        let after = now + jiff::SignedDuration::from_secs(1);
+        let mut s = Settings::default();
+        assert!(!s.paused_at(now));
+        s.pause = Some(Pause { until: None });
+        assert!(s.paused_at(now));
+        s.pause = Some(Pause { until: Some(after) });
+        assert!(s.paused_at(now));
+        assert!(!s.paused_at(after));
+    }
 
     #[test]
     fn defaults_round_trip() {

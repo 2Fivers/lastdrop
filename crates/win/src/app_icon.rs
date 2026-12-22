@@ -13,8 +13,8 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
-    HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON,
-    SendMessageW, WM_SETICON,
+    DestroyIcon, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON,
+    SM_CXSMICON, SendMessageW, WM_SETICON,
 };
 use windows::core::PCWSTR;
 
@@ -72,7 +72,14 @@ fn icons(dpi: u32) -> windows::core::Result<(HICON, HICON)> {
         )
     };
     let small = load(small_px)?;
-    let big = load(big_px)?;
+    let big = match load(big_px) {
+        Ok(big) => big,
+        Err(e) => {
+            // SAFETY: an icon of our own (not LR_SHARED) that no window has.
+            let _ = unsafe { DestroyIcon(small) };
+            return Err(e);
+        }
+    };
     ICONS.with(|i| i.borrow_mut().push((dpi, small, big)));
     Ok((small, big))
 }

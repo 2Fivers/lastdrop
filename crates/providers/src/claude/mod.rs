@@ -237,7 +237,7 @@ impl ClaudeProvider {
         self.oauth.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Source 2 with this provider's memory (module docs). `started` is when the fetch began.
+    /// The usage endpoint with this provider's memory (module docs). `started` is when the fetch began.
     fn oauth_source(
         &self,
         ctx: &FetchContext<'_>,

@@ -4,7 +4,8 @@
 //! and the flyout's footer `Lastdrop 0.2.0 is available · Install` when a newer release is out;
 //! and the install: download the installer and `SHA256SUMS` to `%LOCALAPPDATA%\Lastdrop\updates`,
 //! check the size and the SHA-256, start the installer with `--install --update` and quit (the
-//! installer waits for this process, replaces `lastdrop.exe` and starts it again).
+//! installer waits for this process, replaces `lastdrop.exe` and starts it again; the new process
+//! deletes the installer two minutes later).
 //!
 //! Threading: the requests and the download run on a thread of their own per check or install;
 //! results come back through `slint::invoke_from_event_loop`. Everything else is main thread.
@@ -83,6 +84,24 @@ pub fn plan(app: &App) {
                 .start(TimerMode::Repeated, CHECK_EVERY, || {
                     with_app(|app| check(app, false));
                 });
+        });
+    });
+}
+
+/// Deletes the installer a finished update left behind. Not at start-up, when it may still be
+/// running (it starts this process and then ends), and not while the next one downloads.
+pub fn remove_used_installer_later() {
+    slint::Timer::single_shot(FIRST_CHECK, || {
+        with_app(|app| {
+            if matches!(&*app.rt.update.borrow(), UpdateState::Downloading(_)) {
+                return;
+            }
+            let used = app.paths.data.join("updates").join(SETUP_ASSET);
+            match std::fs::remove_file(used) {
+                Ok(()) => log::info!("update: removed the used installer"),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => log::warn!("update: the used installer stays: {e}"),
+            }
         });
     });
 }

@@ -545,9 +545,7 @@ pub fn evaluate_sources(
     memory: &mut EvalMemory,
     now: Timestamp,
 ) -> Evaluation {
-    let paused = settings
-        .pause
-        .is_some_and(|p| p.until.is_none_or(|until| now < until));
+    let paused = settings.paused_at(now);
     let ordered: Vec<(&SourceRuntime, ServiceStatus)> = settings
         .enabled_providers()
         .flat_map(|(_, p)| {
