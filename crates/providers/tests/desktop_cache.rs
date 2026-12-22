@@ -354,6 +354,25 @@ fn the_simple_backend_is_recognised_and_not_read() {
     ));
 }
 
+#[test]
+fn the_sql_backend_is_recognised_and_left_alone() {
+    // Its `index` file is text: the prefix, the journal mode and the number of databases, which
+    // Chromium keeps locked, so none of them is opened.
+    let f = Fakes::new(now());
+    f.fs.add_file(cache_dir().join("index"), b"SQLCacheWal3".to_vec(), now());
+    f.fs.add_file(cache_dir().join("sqldb0"), vec![0u8; 64], now());
+    assert!(matches!(
+        BlockfileCache::open(&f.fs, &cache_dir()),
+        Err(CacheError::SqlBackend)
+    ));
+    // Not a failure that hides what another source has to say (`FetchError::most_telling`).
+    let err = read(&f).expect_err("SQL format");
+    assert!(
+        matches!(&err, FetchError::Unavailable { detail } if detail.contains("SQL format")),
+        "{err:?}"
+    );
+}
+
 // ---- Response info and bodies ------------------------------------------------------------------
 
 #[test]

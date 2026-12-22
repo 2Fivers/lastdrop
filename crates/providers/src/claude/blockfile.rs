@@ -51,6 +51,12 @@
 //! The **simple** backend (`index-dir\the-real-index` with `<hash>_0` files; Chromium's default
 //! on other platforms) is recognised and reported as [`CacheError::SimpleBackend`]; it is not
 //! read.
+//!
+//! The **SQL** backend (`net/disk_cache/sql/`: SQLite databases `sqldb0` … with an `index` file
+//! that only holds the text `SQLCache…`; newer Claude Desktop, seen in December 2026) is recognised and
+//! reported as [`CacheError::SqlBackend`]. Chromium opens those databases without any sharing on
+//! Windows, so no other program can read them while the app runs, and Lastdrop does not work
+//! around another program's lock.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -80,6 +86,8 @@ pub const SELF_HASH_OFFSET: usize = 92;
 pub const MAX_INLINE_KEY: usize = 927;
 /// The first 8 bytes of the simple backend's `index` file (`kSimpleInitialMagicNumber`).
 pub const SIMPLE_INITIAL_MAGIC: u64 = 0xfcfb_6d1b_a772_5c30;
+/// The first 8 bytes of the SQL backend's `index` file (`kSqlBackendFakeIndexPrefix`).
+pub const SQL_INDEX_PREFIX: &[u8; 8] = b"SQLCache";
 
 /// Largest hash table accepted: Chromium sizes it to the cache (0x10000 by default, 0x20000 for a
 /// larger cache); a bigger `table_len` is a damaged header (**not from Chromium**).
@@ -105,6 +113,9 @@ pub enum CacheError {
     /// The cache is in Chromium's simple format.
     #[error("the cache uses Chromium's simple format, which Lastdrop does not read")]
     SimpleBackend,
+    /// The cache is in Chromium's SQL format.
+    #[error("the cache uses Chromium's SQL format, which only its owner can open")]
+    SqlBackend,
     /// A magic number or version this reader does not know.
     #[error("unknown cache format ({0})")]
     Unsupported(&'static str),
@@ -364,7 +375,7 @@ impl<'a> BlockfileCache<'a> {
     /// Opens the cache in `dir` and checks its index header.
     ///
     /// [`CacheError::Missing`] without an `index` file, [`CacheError::SimpleBackend`] for the
-    /// simple format, [`CacheError::Unsupported`] for another magic number or a major version
+    /// simple format, [`CacheError::SqlBackend`] for the SQL format, [`CacheError::Unsupported`] for another magic number or a major version
     /// other than 2 or 3, [`CacheError::Corrupt`] when the file is shorter than its table.
     pub fn open(fs: &'a dyn Fs, dir: &Path) -> Result<BlockfileCache<'a>, CacheError> {
         let mut index = match fs.open_at(&dir.join("index")) {
@@ -388,6 +399,9 @@ impl<'a> BlockfileCache<'a> {
             || fs.metadata(&dir.join("index-dir")).is_ok_and(|m| m.is_dir)
         {
             return Err(CacheError::SimpleBackend);
+        }
+        if &magic == SQL_INDEX_PREFIX {
+            return Err(CacheError::SqlBackend);
         }
         if u32_at(&magic, 0) != INDEX_MAGIC {
             return Err(CacheError::Unsupported("index magic"));

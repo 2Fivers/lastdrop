@@ -160,7 +160,7 @@ pub fn read(
 /// only its usage responses count. Without it, every organisation's do, and the newest wins
 /// (module docs, "Organisations").
 ///
-/// - `FetchError::Unavailable`: no cache folder, a cache in Chromium's simple format, no usage
+/// - `FetchError::Unavailable`: no cache folder, a cache in Chromium's simple or SQL format, no usage
 ///   response in it (Desktop has not opened its usage view, or the entry was evicted), only
 ///   other organisations' responses, or only incomplete or failed responses.
 /// - `FetchError::Transient`: a file that cannot be read now, or a cache Chromium is rewriting.
@@ -409,6 +409,11 @@ fn cache_error(error: CacheError) -> FetchError {
         CacheError::SimpleBackend => FetchError::Unavailable {
             detail: "Claude Desktop's HTTP cache uses Chromium's simple format, which Lastdrop \
                      does not read"
+                .to_owned(),
+        },
+        CacheError::SqlBackend => FetchError::Unavailable {
+            detail: "Claude Desktop's HTTP cache uses Chromium's SQL format, which other programs \
+                     cannot open while Claude Desktop runs"
                 .to_owned(),
         },
         CacheError::Io(std::io::ErrorKind::NotFound) => FetchError::Unavailable {

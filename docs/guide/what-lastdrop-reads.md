@@ -44,7 +44,10 @@ Lastdrop reads Claude's limits from up to four places and shows the most recent 
      you use it.
 2. **Claude Desktop's own last usage answer**, from its web cache in `%APPDATA%\Claude\Cache`
    (or the Microsoft Store app's copy under `%LOCALAPPDATA%\Packages`). Only answers from
-   `claude.ai`'s usage address are looked at. No token is used.
+   `claude.ai`'s usage address are looked at. No token is used. Newer versions
+   of Claude Desktop (seen in December 2026) keep this cache locked while they run, so Lastdrop
+   cannot read it and goes on with the next place. That one has no reset times and no limits per
+   model: those then come from Claude Code only (1 and 4).
 3. **Claude Desktop's `plan-usage-history.json`** in the same folder. No token is used.
 4. **Claude Code's cached usage** in `.claude.json` (`%USERPROFILE%\.claude.json`, or in the
    config folder when `CLAUDE_CONFIG_DIR` is set). No token is used.
