@@ -78,11 +78,6 @@ pub fn plan(app: &App) {
     });
 }
 
-/// Where updates are downloaded to.
-fn download_dir(app: &App) -> PathBuf {
-    app.paths.data.join("updates")
-}
-
 /// Deletes the installer a finished update left behind. Not at start-up, when it may still be
 /// running (it starts this process and then ends), and not while the next one downloads.
 pub fn remove_used_installer_later() {
@@ -91,7 +86,8 @@ pub fn remove_used_installer_later() {
             if matches!(&*app.rt.update.borrow(), UpdateState::Downloading(_)) {
                 return;
             }
-            match std::fs::remove_file(download_dir(app).join(SETUP_ASSET)) {
+            let used = app.paths.data.join("updates").join(SETUP_ASSET);
+            match std::fs::remove_file(used) {
                 Ok(()) => log::info!("update: removed the used installer"),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => log::warn!("update: the used installer stays: {e}"),
@@ -250,7 +246,7 @@ pub fn install(app: &App) {
     };
     *app.rt.update.borrow_mut() = UpdateState::Downloading(offer.clone());
     wiring::rebuild(app, jiff::Timestamp::now());
-    let dir = download_dir(app);
+    let dir = app.paths.data.join("updates");
     let spawned = std::thread::Builder::new()
         .name("update-download".to_owned())
         .spawn(move || {
