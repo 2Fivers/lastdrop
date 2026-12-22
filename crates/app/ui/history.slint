@@ -6,6 +6,7 @@
 // §10) comes from Rust too, one text per bucket, day or hour; this file picks the one under it.
 
 import { Button, ComboBox, ScrollView, Palette } from "std-widgets.slint";
+import { SettingsTheme } from "settings_controls.slint";
 
 // A step of a chart: x0–x1 and height as shares of the chart's width and height.
 export struct BarData {
@@ -87,25 +88,29 @@ export struct HistoryTexts {
 component SectionTitle inherits Text {
     font-size: 14px;
     font-weight: 600;
-    color: Palette.foreground;
+    color: SettingsTheme.window-text;
 }
 
 component Secondary inherits Text {
     font-size: 12px;
-    color: Palette.foreground.with-alpha(0.62);
+    color: SettingsTheme.window-text-secondary;
     wrap: word-wrap;
 }
 
 // The colours of the charts (charts-spec §6).
 global ChartColors {
+    out property <bool> contrast: SettingsTheme.high-contrast;
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
-    out property <color> accent: Palette.accent-background;
-    out property <color> critical: dark ? #ff99a4 : #c42b1c;
-    out property <color> hairline: Palette.foreground.with-alpha(dark ? 0.36 : 0.36);
-    out property <color> grid: Palette.foreground.with-alpha(0.08);
-    out property <color> past: Palette.foreground.with-alpha(dark ? 0.53 : 0.45);
+    out property <brush> accent: contrast ? SettingsTheme.hc-highlight : Palette.accent-background;
+    out property <color> critical: contrast ? SettingsTheme.hc-highlight : dark ? #ff99a4 : #c42b1c;
+    // Under a line: a contrast theme has one colour for both, so there the used-up part is solid.
+    out property <float> fill: 0.3;
+    out property <float> critical-fill: contrast ? 1.0 : 0.45;
+    out property <brush> hairline: contrast ? SettingsTheme.hc-window-text : Palette.foreground.with-alpha(0.36);
+    out property <brush> grid: contrast ? SettingsTheme.hc-gray-text : Palette.foreground.with-alpha(0.08);
+    out property <brush> past: contrast ? SettingsTheme.hc-gray-text : Palette.foreground.with-alpha(dark ? 0.53 : 0.45);
     // The guide at the pointer and the column or cell under it.
-    out property <color> pointer: Palette.foreground.with-alpha(dark ? 0.8 : 0.7);
+    out property <brush> pointer: contrast ? SettingsTheme.hc-window-text : Palette.foreground.with-alpha(dark ? 0.8 : 0.7);
 }
 
 // Which of `n` equal slots across `width` the pointer at `x` is over.
@@ -123,12 +128,12 @@ component ScaleLabel inherits Rectangle {
     width: label.preferred-width + 6px;
     height: label.preferred-height;
     border-radius: 3px;
-    background: Palette.background.with-alpha(0.85);
+    background: SettingsTheme.window-fill.with-alpha(0.85);
     label := Text {
         x: 3px;
         text: root.text;
         font-size: 11px;
-        color: Palette.foreground.with-alpha(0.62);
+        color: SettingsTheme.window-text-secondary;
     }
 }
 
@@ -148,14 +153,14 @@ component MeterChart inherits VerticalLayout {
             text: root.data.title;
             font-size: 13px;
             font-weight: 600;
-            color: Palette.foreground;
+            color: SettingsTheme.window-text;
             overflow: elide;
             horizontal-stretch: 1;
         }
         Text {
             text: root.hover-text != "" ? root.hover-text : root.data.value;
             font-size: 13px;
-            color: Palette.foreground;
+            color: SettingsTheme.window-text;
         }
     }
 
@@ -190,8 +195,8 @@ component MeterChart inherits VerticalLayout {
             y: (1 - bar.height) * plot.h;
             height: bar.height * plot.h;
             background: !root.data.filled ? transparent
-                : bar.used-up ? ChartColors.critical.with-alpha(0.45)
-                : ChartColors.accent.with-alpha(0.3);
+                : bar.used-up ? ChartColors.critical.with-alpha(ChartColors.critical-fill)
+                : ChartColors.accent.with-alpha(ChartColors.fill);
             Rectangle {
                 y: bar.height > 0 ? 0px : -1px;
                 height: 1.5px;
@@ -227,6 +232,53 @@ component MeterChart inherits VerticalLayout {
     }
 }
 
+// One column per day: the use per day, or the tokens per day.
+component DayChart inherits Rectangle {
+    in property <[DayData]> days;
+    in property <string> top;
+    in property <string> a11y;
+    // The day the pointer is over; negative when over none.
+    in-out property <int> hover-day: -1;
+    height: 72px;
+    accessible-role: image;
+    accessible-label: root.a11y;
+    property <length> slot: self.width / max(1, root.days.length);
+    property <length> gap: root.days.length > 45 ? 1px : 2px;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: ChartColors.grid;
+    }
+    Rectangle {
+        y: root.height - 1px;
+        height: 1px;
+        background: ChartColors.hairline;
+    }
+    for day[i] in root.days: Rectangle {
+        x: i * root.slot + root.gap / 2;
+        width: max(1px, root.slot - root.gap);
+        height: day.height > 0 ? max(1px, day.height * (root.height - 1px)) : 0;
+        y: root.height - 1px - self.height;
+        background: i == root.hover-day ? ChartColors.pointer
+            : day.today ? ChartColors.accent : ChartColors.past;
+    }
+    ScaleLabel {
+        text: root.top;
+    }
+    TouchArea {
+        function follow() {
+            root.hover-day = self.has-hover
+                ? Slots.at(self.mouse-x, self.width, root.days.length) : -1;
+        }
+        changed mouse-x => {
+            self.follow();
+        }
+        changed has-hover => {
+            self.follow();
+        }
+    }
+}
+
 component TimeAxis inherits Rectangle {
     in property <[TickData]> ticks;
     height: 16px;
@@ -235,7 +287,7 @@ component TimeAxis inherits Rectangle {
         y: 0;
         text: tick.label;
         font-size: 11px;
-        color: Palette.foreground.with-alpha(0.62);
+        color: SettingsTheme.window-text-secondary;
     }
 }
 
@@ -250,7 +302,7 @@ component TokenLine inherits HorizontalLayout {
             text: root.data.name;
             font-size: 13px;
             font-weight: root.bold ? 600 : 400;
-            color: Palette.foreground;
+            color: SettingsTheme.window-text;
             wrap: word-wrap;
         }
         Secondary {
@@ -263,13 +315,13 @@ component TokenLine inherits HorizontalLayout {
             text: root.data.tokens;
             font-size: 13px;
             font-weight: root.bold ? 600 : 400;
-            color: Palette.foreground;
+            color: SettingsTheme.window-text;
             horizontal-alignment: right;
         }
         Text {
             text: root.data.cost;
             font-size: 12px;
-            color: Palette.foreground.with-alpha(0.62);
+            color: SettingsTheme.window-text-secondary;
             horizontal-alignment: right;
         }
     }
@@ -281,7 +333,7 @@ export component HistoryWindow inherits Window {
     preferred-height: 720px;
     min-width: 480px;
     min-height: 400px;
-    background: Palette.background;
+    background: SettingsTheme.window-fill;
 
     in property <HistoryTexts> texts;
     // The services with history, as the flyout names them, and the selected one.
@@ -349,6 +401,7 @@ export component HistoryWindow inherits Window {
                     text: root.texts.service;
                 }
                 ComboBox {
+                    accessible-label: root.texts.service;
                     model: root.services;
                     enabled: root.services.length > 0;
                     current-index <=> root.service-index;
@@ -363,6 +416,7 @@ export component HistoryWindow inherits Window {
                     text: root.texts.range;
                 }
                 ComboBox {
+                    accessible-label: root.texts.range;
                     model: root.ranges;
                     current-index <=> root.range-index;
                     selected => {
@@ -385,7 +439,7 @@ export component HistoryWindow inherits Window {
                 if root.empty != "": Text {
                     text: root.empty;
                     font-size: 14px;
-                    color: Palette.foreground;
+                    color: SettingsTheme.window-text;
                     wrap: word-wrap;
                 }
 
@@ -404,45 +458,11 @@ export component HistoryWindow inherits Window {
                 if root.has-per-day: SectionTitle {
                     text: root.texts.per-day;
                 }
-                if root.has-per-day: days := Rectangle {
-                    height: 72px;
-                    accessible-role: image;
-                    accessible-label: root.per-day-a11y;
-                    property <length> slot: self.width / max(1, root.days.length);
-                    property <length> gap: root.days.length > 45 ? 1px : 2px;
-                    Rectangle {
-                        y: 0;
-                        height: 1px;
-                        background: ChartColors.grid;
-                    }
-                    Rectangle {
-                        y: days.height - 1px;
-                        height: 1px;
-                        background: ChartColors.hairline;
-                    }
-                    for day[i] in root.days: Rectangle {
-                        x: i * days.slot + days.gap / 2;
-                        width: max(1px, days.slot - days.gap);
-                        height: day.height > 0 ? max(1px, day.height * (days.height - 1px)) : 0;
-                        y: days.height - 1px - self.height;
-                        background: i == root.hover-day ? ChartColors.pointer
-                            : day.today ? ChartColors.accent : ChartColors.past;
-                    }
-                    ScaleLabel {
-                        text: root.per-day-top;
-                    }
-                    TouchArea {
-                        function follow() {
-                            root.hover-day = self.has-hover
-                                ? Slots.at(self.mouse-x, self.width, root.days.length) : -1;
-                        }
-                        changed mouse-x => {
-                            self.follow();
-                        }
-                        changed has-hover => {
-                            self.follow();
-                        }
-                    }
+                if root.has-per-day: DayChart {
+                    days: root.days;
+                    top: root.per-day-top;
+                    a11y: root.per-day-a11y;
+                    hover-day <=> root.hover-day;
                 }
                 if root.has-per-day: Secondary {
                     text: root.hover-day >= 0 ? root.days[root.hover-day].hover : root.per-day-summary;
@@ -462,7 +482,7 @@ export component HistoryWindow inherits Window {
                         y: 0;
                         text: label.label;
                         font-size: 11px;
-                        color: Palette.foreground.with-alpha(0.62);
+                        color: SettingsTheme.window-text-secondary;
                     }
                     for row[r] in root.hour-rows: Rectangle {
                         x: 0;
@@ -476,7 +496,7 @@ export component HistoryWindow inherits Window {
                             vertical-alignment: center;
                             text: row.label;
                             font-size: 11px;
-                            color: Palette.foreground.with-alpha(0.62);
+                            color: SettingsTheme.window-text-secondary;
                             overflow: elide;
                         }
                         for level[h] in row.levels: Rectangle {
@@ -523,45 +543,11 @@ export component HistoryWindow inherits Window {
                 if root.has-tokens && root.tokens-message != "": Secondary {
                     text: root.tokens-message;
                 }
-                if root.has-tokens && root.tokens-message == "": tdays := Rectangle {
-                    height: 72px;
-                    accessible-role: image;
-                    accessible-label: root.tokens-a11y;
-                    property <length> slot: self.width / max(1, root.token-days.length);
-                    property <length> gap: root.token-days.length > 45 ? 1px : 2px;
-                    Rectangle {
-                        y: 0;
-                        height: 1px;
-                        background: ChartColors.grid;
-                    }
-                    Rectangle {
-                        y: tdays.height - 1px;
-                        height: 1px;
-                        background: ChartColors.hairline;
-                    }
-                    for day[i] in root.token-days: Rectangle {
-                        x: i * tdays.slot + tdays.gap / 2;
-                        width: max(1px, tdays.slot - tdays.gap);
-                        height: day.height > 0 ? max(1px, day.height * (tdays.height - 1px)) : 0;
-                        y: tdays.height - 1px - self.height;
-                        background: i == root.hover-token-day ? ChartColors.pointer
-                            : day.today ? ChartColors.accent : ChartColors.past;
-                    }
-                    ScaleLabel {
-                        text: root.tokens-top;
-                    }
-                    TouchArea {
-                        function follow() {
-                            root.hover-token-day = self.has-hover
-                                ? Slots.at(self.mouse-x, self.width, root.token-days.length) : -1;
-                        }
-                        changed mouse-x => {
-                            self.follow();
-                        }
-                        changed has-hover => {
-                            self.follow();
-                        }
-                    }
+                if root.has-tokens && root.tokens-message == "": DayChart {
+                    days: root.token-days;
+                    top: root.tokens-top;
+                    a11y: root.tokens-a11y;
+                    hover-day <=> root.hover-token-day;
                 }
                 if root.has-tokens && root.tokens-message == "": Secondary {
                     text: root.hover-token-day >= 0 ? root.token-days[root.hover-token-day].hover
@@ -589,7 +575,7 @@ export component HistoryWindow inherits Window {
 
         Rectangle {
             height: 1px;
-            background: Palette.border;
+            background: SettingsTheme.window-border;
         }
         HorizontalLayout {
             padding: 16px;

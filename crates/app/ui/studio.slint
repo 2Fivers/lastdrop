@@ -3,8 +3,9 @@
 // Rust, which redraws the preview after each change. Fluent, following the app theme like
 // Settings; only the preview pane draws with the draft (its own `Theme` global values).
 
-import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Palette } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme } from "common.slint";
+import { SettingsTheme } from "settings_controls.slint";
 import { CardData, ServiceCard } from "flyout.slint";
 
 // One colour role (themes-spec §1): its label, the light and dark values as typed, whether each
@@ -60,17 +61,19 @@ export struct StudioTexts {
 component SectionTitle inherits Text {
     font-size: 14px;
     font-weight: 600;
-    color: Palette.foreground;
+    color: SettingsTheme.window-text;
 }
 
 component Hint inherits Text {
     font-size: 12px;
-    color: Palette.foreground.with-alpha(0.62);
+    color: SettingsTheme.window-text-secondary;
     wrap: word-wrap;
 }
 
 // A colour field: a swatch and the hex text; red text when it does not parse.
 component ColorField inherits HorizontalLayout {
+    // What a screen reader calls the field.
+    in property <string> label;
     in-out property <string> value;
     in property <bool> ok;
     in property <color> swatch;
@@ -83,12 +86,13 @@ component ColorField inherits HorizontalLayout {
             height: 18px;
             border-radius: 4px;
             border-width: 1px;
-            border-color: Palette.border;
+            border-color: SettingsTheme.window-border;
             background: root.swatch;
         }
     }
     LineEdit {
         width: 104px;
+        accessible-label: root.label;
         text <=> root.value;
         placeholder-text: "#RRGGBB";
         edited(t) => {
@@ -98,7 +102,7 @@ component ColorField inherits HorizontalLayout {
     Text {
         width: 10px;
         text: root.ok ? "" : "!";
-        color: #c42b1c;
+        color: SettingsTheme.critical;
         vertical-alignment: center;
     }
 }
@@ -109,7 +113,7 @@ export component ThemeStudioWindow inherits Window {
     preferred-height: 760px;
     min-width: 720px;
     min-height: 480px;
-    background: Palette.background;
+    background: SettingsTheme.window-fill;
 
     in property <StudioTexts> texts;
     in property <[string]> themes;
@@ -161,6 +165,7 @@ export component ThemeStudioWindow inherits Window {
                                 text: root.texts.start-from;
                             }
                             ComboBox {
+                                accessible-label: root.texts.start-from;
                                 model: root.themes;
                                 current-index <=> root.start-index;
                                 selected => {
@@ -175,6 +180,7 @@ export component ThemeStudioWindow inherits Window {
                                 text: root.texts.name;
                             }
                             LineEdit {
+                                accessible-label: root.texts.name;
                                 text <=> root.name;
                                 edited => {
                                     root.changed();
@@ -191,9 +197,10 @@ export component ThemeStudioWindow inherits Window {
                         Text {
                             text: root.texts.mode;
                             vertical-alignment: center;
-                            color: Palette.foreground;
+                            color: SettingsTheme.window-text;
                         }
                         ComboBox {
+                            accessible-label: root.texts.mode;
                             model: root.texts.modes;
                             current-index <=> root.mode-index;
                             selected => {
@@ -211,6 +218,7 @@ export component ThemeStudioWindow inherits Window {
                             }
                         }
                         if root.own-accent: ColorField {
+                            label: root.texts.accent-own;
                             value <=> root.accent;
                             ok: root.accent-ok;
                             swatch: root.accent-swatch;
@@ -229,13 +237,13 @@ export component ThemeStudioWindow inherits Window {
                         Text {
                             width: 148px;
                             text: root.texts.light;
-                            color: Palette.foreground.with-alpha(0.62);
+                            color: SettingsTheme.window-text-secondary;
                             font-size: 12px;
                         }
                         Text {
                             width: 148px;
                             text: root.texts.dark;
-                            color: Palette.foreground.with-alpha(0.62);
+                            color: SettingsTheme.window-text-secondary;
                             font-size: 12px;
                         }
                     }
@@ -245,10 +253,11 @@ export component ThemeStudioWindow inherits Window {
                             horizontal-stretch: 1;
                             text: role.label;
                             vertical-alignment: center;
-                            color: Palette.foreground;
+                            color: SettingsTheme.window-text;
                             overflow: elide;
                         }
                         ColorField {
+                            label: role.label + ", " + root.texts.light;
                             value: role.light;
                             ok: role.light-ok;
                             swatch: role.light-swatch;
@@ -257,6 +266,7 @@ export component ThemeStudioWindow inherits Window {
                             }
                         }
                         ColorField {
+                            label: role.label + ", " + root.texts.dark;
                             value: role.dark;
                             ok: role.dark-ok;
                             swatch: role.dark-swatch;
@@ -274,9 +284,10 @@ export component ThemeStudioWindow inherits Window {
                         Text {
                             text: root.texts.density;
                             vertical-alignment: center;
-                            color: Palette.foreground;
+                            color: SettingsTheme.window-text;
                         }
                         ComboBox {
+                            accessible-label: root.texts.density;
                             model: root.texts.densities;
                             current-index <=> root.density-index;
                             selected => {
@@ -292,9 +303,10 @@ export component ThemeStudioWindow inherits Window {
                         Text {
                             text: root.texts.bar;
                             vertical-alignment: center;
-                            color: Palette.foreground;
+                            color: SettingsTheme.window-text;
                         }
                         ComboBox {
+                            accessible-label: root.texts.bar;
                             model: root.texts.bars;
                             current-index <=> root.bar-index;
                             selected => {
@@ -307,7 +319,7 @@ export component ThemeStudioWindow inherits Window {
                     }
                     Text {
                         text: root.texts.widgets;
-                        color: Palette.foreground;
+                        color: SettingsTheme.window-text;
                     }
                     Hint {
                         text: root.texts.widgets-hint;
@@ -324,6 +336,7 @@ export component ThemeStudioWindow inherits Window {
                         }
                         if widget.movable: Button {
                             text: root.texts.up;
+                            accessible-label: widget.name + ", " + root.texts.up;
                             enabled: widget.can-up;
                             clicked => {
                                 root.widget-moved(i, -1);
@@ -331,6 +344,7 @@ export component ThemeStudioWindow inherits Window {
                         }
                         if widget.movable: Button {
                             text: root.texts.down;
+                            accessible-label: widget.name + ", " + root.texts.down;
                             enabled: widget.can-down;
                             clicked => {
                                 root.widget-moved(i, 1);
@@ -344,7 +358,7 @@ export component ThemeStudioWindow inherits Window {
                 width: 368px;
                 background: Theme.window-fill;
                 border-width: 1px;
-                border-color: Palette.border;
+                border-color: SettingsTheme.window-border;
                 VerticalLayout {
                     padding: 16px;
                     spacing: 8px;
@@ -364,7 +378,7 @@ export component ThemeStudioWindow inherits Window {
 
         Rectangle {
             height: 1px;
-            background: Palette.border;
+            background: SettingsTheme.window-border;
         }
         HorizontalLayout {
             padding: 16px;
@@ -379,7 +393,7 @@ export component ThemeStudioWindow inherits Window {
                 horizontal-stretch: 1;
                 text: root.status;
                 vertical-alignment: center;
-                color: Palette.foreground.with-alpha(0.62);
+                color: SettingsTheme.window-text-secondary;
                 overflow: elide;
             }
             Button {

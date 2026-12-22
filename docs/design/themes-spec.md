@@ -90,6 +90,8 @@ when it is missing (settings-spec §4).
   effect (the theme's, else Windows'); a field that does not parse shows `!` and is left out.
 - **Layout:** density, taskbar bars, and the card parts with a check box each and Up/Down for the
   three header widgets.
+- **Accessibility:** every field and list is named after its label, a role's fields with the mode
+  (`Text, Dark`), and Up/Down with the part they move.
 - **Preview:** the demo's first two flyout cards drawn with the draft (its mode, colours and
   layout), on the flyout's solid backdrop.
 - **Save** writes the draft as `<id>.json` (replacing a file of that id); **Save and use** also

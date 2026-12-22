@@ -89,7 +89,7 @@ All of it is pure code in `lastdrop_core::charts`, tested without a window.
   days: now 42 percent, highest 100 percent on Friday 9 Oct. Used up 2 times.` A balance:
   `Credits, the last 30 days: now 1,240 credits, highest 2,000 credits on Monday 28 Sep.` Use per
   day: the average and the highest day. Active hours: the busiest hour.
-- The combo boxes and the close button are in the tab order; the page scrolls with the keyboard.
+- The combo boxes are named after their labels. They and the close button are in the tab order; the page scrolls with the keyboard.
 
 ## 6. Colours
 
@@ -97,6 +97,10 @@ The theme of the settings window. Areas and lines: the accent colour (area at 30
 full). Used up: the critical colour. Hairlines and axes: the disabled text colour. Labels:
 secondary text. The heatmap: the accent colour at 0, 25, 50, 75 and 100 % opacity, an empty cell
 a 1 px outline of the disabled text colour.
+
+In a contrast theme: lines, areas, today and the heatmap Highlight; axes window text; grid lines,
+empty cells and the other days gray text; the pointer window text. Critical is Highlight too, so
+a used-up area is told apart by being solid.
 
 ## 7. Texts
 

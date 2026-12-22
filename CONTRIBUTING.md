@@ -59,7 +59,7 @@ saves it as a PNG. With `--demo` the data is invented and no file is read or wri
 | `--language <tag>` | the language of a file in `crates/core/locales` (`en`, `sv`, …); with `--demo` its regional format too. Default: English with `--demo`. |
 | `--dark` | Windows' dark app mode. |
 | `--scale <factor>` | the display scale, 0.5 to 4: `1.5` is 150 %, `2` is 200 %. The PNG has that many pixels per logical pixel. |
-| `--contrast` | the settings window in a contrast theme (Windows' "Night sky" colours). |
+| `--contrast` | the settings, history, about or Theme Studio window in a contrast theme (Windows' "Night sky" colours). |
 | `--theme <id>` | the flyout's and the hover card's theme (themes-spec). |
 | `--demo-scenario <normal\|warning\|stale\|signin\|lastcredit>` | which state the demo's services are in (`lastcredit`: Meshy's last credit). |
 

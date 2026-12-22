@@ -641,7 +641,7 @@ pub fn start(
         paths,
     } = inputs;
     let window = wiring::create_window(false, ui::SettingsWindow::new)?;
-    set_colors(&window, &theme);
+    set_colors(&window.global::<ui::SettingsTheme>(), &theme);
     let providers: Vec<ProviderId> = settings
         .providers
         .iter()
@@ -723,11 +723,11 @@ fn block_rows(session: &Session, strings: &dyn Strings) -> Vec<ui::AccountBlock>
         .collect()
 }
 
-/// Sets the window's colours from Windows' theme (settings-spec §3.3): in a contrast theme, the
+/// Sets a window's colours from Windows' theme (settings-spec §3.3; the usage history, Theme
+/// Studio and About windows too): in a contrast theme, the
 /// contrast colours (light, dark and the accent come from Slint's Fluent palette, which follows
 /// Windows' app mode and accent colour).
-pub fn set_colors(window: &ui::SettingsWindow, theme: &ThemeInfo) {
-    let global = window.global::<ui::SettingsTheme>();
+pub fn set_colors(global: &ui::SettingsTheme<'_>, theme: &ThemeInfo) {
     let color =
         |c: lastdrop_win::palette::Argb| slint::Color::from_argb_u8(c.a(), c.r(), c.g(), c.b());
     global.set_high_contrast(theme.high_contrast.is_some());
@@ -735,7 +735,7 @@ pub fn set_colors(window: &ui::SettingsWindow, theme: &ThemeInfo) {
         let w = hc.window;
         let luma =
             0.2126 * f32::from(w.r()) + 0.7152 * f32::from(w.g()) + 0.0722 * f32::from(w.b());
-        window.invoke_use_scheme_for_contrast(luma < 128.0);
+        global.invoke_use_scheme_for_contrast(luma < 128.0);
         global.set_hc_window(color(hc.window));
         global.set_hc_window_text(color(hc.window_text));
         global.set_hc_highlight(color(hc.highlight));

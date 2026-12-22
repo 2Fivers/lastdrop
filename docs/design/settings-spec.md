@@ -112,7 +112,8 @@ pressed fills, the selected item's fill, the InfoBar's critical fill and mark.
 are the window colour, strokes and dividers and every text the window text, disabled text gray
 text, the selected item Highlight with Highlight text, the accent Highlight. The standard controls
 take the Fluent scheme that matches the contrast theme's window colour (dark for a dark one), so
-their text stays readable; their own fills stay Fluent's.
+their text stays readable; their own fills stay Fluent's. The usage history, Theme Studio and
+About windows do the same; the usage history's charts are in charts-spec §6.
 
 ## 4. Pages
 

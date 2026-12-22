@@ -129,10 +129,10 @@ pub fn run(args: &Args) -> Result<(), AppError> {
             render_settings(&world, args.contrast, scale, out)?;
         }
         if let Some(out) = args.preview_about.as_deref() {
-            render_about(strings, args.dark, scale, out)?;
+            render_about(strings, args.dark, args.contrast, scale, out)?;
         }
         if let Some(out) = args.preview_history.as_deref() {
-            render_history(&world, args.hover, scale, out)?;
+            render_history(&world, args.contrast, args.hover, scale, out)?;
         }
         return Ok(());
     }
@@ -617,11 +617,20 @@ fn demo_sources(world: &demo::Demo) -> Vec<crate::history_window::Source> {
 /// Renders the usage history window with the demo's first service over the last 30 days, in the
 /// demo's colour mode; with `hover`, the pointer over each chart as if it were over all of them at
 /// once (charts-spec §10).
-fn render_history(world: &demo::Demo, hover: bool, scale: f64, out: &Path) -> Result<(), AppError> {
+fn render_history(
+    world: &demo::Demo,
+    contrast: bool,
+    hover: bool,
+    scale: f64,
+    out: &Path,
+) -> Result<(), AppError> {
     use crate::history_window::{build, fill_choices, fill_model};
     let window = ui::HistoryWindow::new()?;
     if world.theme.apps_dark {
         window.invoke_use_dark_scheme();
+    }
+    if contrast {
+        contrast_colors(&window.global::<ui::SettingsTheme>());
     }
     let strings = world.language.strings();
     let sources = demo_sources(world);
@@ -686,6 +695,9 @@ fn render_theme_studio(args: &Args, scale: f64, out: &Path) -> Result<(), AppErr
         .unwrap_or_else(|| lastdrop_core::theme::DEFAULT_ID.to_owned());
     let window = ui::ThemeStudioWindow::new()?;
     crate::theme_studio::build(&window, &paths, wording, &id);
+    if args.contrast {
+        contrast_colors(&window.global::<ui::SettingsTheme>());
+    }
     window.show()?;
     let result = snapshot_to_png(
         window.window(),
@@ -701,11 +713,29 @@ fn render_theme_studio(args: &Args, scale: f64, out: &Path) -> Result<(), AppErr
     result
 }
 
+/// Gives a window the contrast colours of [`night_sky`].
+fn contrast_colors(global: &ui::SettingsTheme<'_>) {
+    let theme = ThemeInfo {
+        high_contrast: Some(night_sky()),
+        ..lastdrop_win::theme::read()
+    };
+    crate::settings_window::set_colors(global, &theme);
+}
+
 /// Renders the about window in the language of `strings`.
-fn render_about(strings: &dyn Strings, dark: bool, scale: f64, out: &Path) -> Result<(), AppError> {
+fn render_about(
+    strings: &dyn Strings,
+    dark: bool,
+    contrast: bool,
+    scale: f64,
+    out: &Path,
+) -> Result<(), AppError> {
     let window = ui::AboutWindow::new()?;
     if dark {
         window.invoke_use_dark_scheme();
+    }
+    if contrast {
+        contrast_colors(&window.global::<ui::SettingsTheme>());
     }
     window.set_texts(crate::dialog::about_texts(strings));
     window.show()?;

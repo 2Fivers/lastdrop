@@ -5,6 +5,7 @@
 // support section in the browser, on the user's click only.
 
 import { AboutSlint, Button, Palette } from "std-widgets.slint";
+import { SettingsTheme } from "settings_controls.slint";
 
 // The window's texts (`about.*` strings), from Rust.
 export struct AboutTexts {
@@ -35,7 +36,7 @@ component SupportLink inherits Rectangle {
     preferred-width: row.preferred-width;
     height: 20px;
 
-    property <color> fg: touch.pressed ? Palette.foreground.with-alpha(0.62) : Palette.accent-background;
+    property <brush> fg: touch.pressed ? SettingsTheme.window-text-secondary : SettingsTheme.link;
 
     row := HorizontalLayout {
         spacing: 4px;
@@ -74,7 +75,7 @@ component SupportLink inherits Rectangle {
         width: parent.width + 6px;
         border-width: 1px;
         border-radius: 3px;
-        border-color: Palette.foreground;
+        border-color: SettingsTheme.window-text;
     }
 }
 
@@ -83,6 +84,7 @@ export component AboutWindow inherits Window {
     // A fixed width: wrapped text needs it to know its height (the window is as tall as its
     // content).
     width: 420px;
+    background: SettingsTheme.window-fill;
 
     in property <AboutTexts> texts;
     // The content's height (the --preview-about render).
@@ -104,23 +106,23 @@ export component AboutWindow inherits Window {
             text: root.texts.heading;
             font-size: 20px;
             font-weight: 600;
-            color: Palette.foreground;
+            color: SettingsTheme.window-text;
         }
         Text {
             text: root.texts.tagline;
-            color: Palette.foreground;
+            color: SettingsTheme.window-text;
             wrap: word-wrap;
         }
         Text {
             text: root.texts.copyright;
-            color: Palette.foreground;
+            color: SettingsTheme.window-text;
             wrap: word-wrap;
         }
         AboutSlint { }
         Text {
             text: root.texts.credits;
             font-size: 12px;
-            color: Palette.foreground.with-alpha(0.62);
+            color: SettingsTheme.window-text-secondary;
             wrap: word-wrap;
         }
         // The support link on the left, discreet, across from Close.

@@ -7,7 +7,8 @@ import { GlyphData, ProviderGlyph } from "common.slint";
 
 // Settings-specific semantic colours (settings-spec §3.3). The settings window follows Windows'
 // app mode (light or dark, Fluent's palette) and, in a contrast theme, Windows' contrast colours,
-// which Rust sets. Never the flyout theme's colours.
+// which Rust sets. Never the flyout theme's colours. The usage history, Theme Studio and About
+// windows use the `window-*` colours.
 export global SettingsTheme {
     in property <bool> high-contrast: false;
     in property <color> hc-window: #000000;
@@ -46,8 +47,19 @@ export global SettingsTheme {
     out property <brush> link: high-contrast ? hc-hotlight : Palette.accent-background;
     out property <color> focus-outer: high-contrast ? hc-highlight : dark ? #ffffff : #000000e4;
     out property <color> focus-inner: high-contrast ? hc-window : dark ? #000000b3 : #ffffffb3;
+    // The usage history, Theme Studio and About windows: Fluent's own, or the contrast theme's.
+    out property <brush> window-fill: high-contrast ? hc-window : Palette.background;
+    out property <brush> window-text: high-contrast ? hc-window-text : Palette.foreground;
+    out property <brush> window-text-secondary: high-contrast ? hc-window-text : Palette.foreground.with-alpha(0.62);
+    out property <brush> window-border: high-contrast ? hc-window-text : Palette.border;
     out property <string> font-icons: "Segoe Fluent Icons";
     out property <string> font-display: "Segoe UI Variable Display";
+
+    // A contrast theme: the standard controls draw on its window colour, so their scheme follows
+    // it (white text on a dark contrast theme), whatever the app mode says.
+    public function use-scheme-for-contrast(dark: bool) {
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
 }
 
 // The keyboard focus rectangle (2 px outer + 1 px inner, radius + 2). Place it as the focused
