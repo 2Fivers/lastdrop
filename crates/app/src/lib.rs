@@ -107,7 +107,7 @@ pub struct Args {
     pub scale: Option<f64>,
     /// `--dark`: the preview in the dark Windows mode.
     pub dark: bool,
-    /// `--contrast`: the settings window's preview in a contrast theme (Windows' "Night sky"
+    /// `--contrast`: the settings, history, about or Theme Studio preview in a contrast theme (Windows' "Night sky"
     /// colours).
     pub contrast: bool,
     /// `--hover`: the usage history window's preview (`--demo`) with the pointer over each chart

@@ -615,12 +615,6 @@ export component SettingsWindow inherits Window {
         Palette.color-scheme = ColorScheme.dark;
     }
 
-    // A contrast theme: the standard controls draw on its window colour, so their scheme follows
-    // it (white text on a dark contrast theme), whatever the app mode says.
-    public function use-scheme-for-contrast(dark: bool) {
-        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
-    }
-
     // Shows page `index` (the navigation pane, Ctrl+Tab, a deep link).
     public function select-page(index: int) {
         if (index != root.page && index >= 0 && index < 4) {

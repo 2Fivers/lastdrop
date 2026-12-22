@@ -599,6 +599,10 @@ fn open_about(paths: &Paths) -> Result<(), AppError> {
                 &lastdrop_win::locale::ui_languages(),
             );
             let window = wiring::create_window(false, ui::AboutWindow::new)?;
+            settings_window::set_colors(
+                &window.global::<ui::SettingsTheme>(),
+                &lastdrop_win::theme::read(),
+            );
             window.set_texts(about_texts(language.strings()));
             window.on_dismiss(close_about);
             window.on_support(open_support_page);

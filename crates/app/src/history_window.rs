@@ -602,6 +602,10 @@ pub fn open(paths: &Paths, tag: Option<u32>) -> Result<(), AppError> {
     let folders = log_folders(&settings);
     let prices = load_prices(&paths.prices);
     let window = wiring::create_window(false, ui::HistoryWindow::new)?;
+    crate::settings_window::set_colors(
+        &window.global::<ui::SettingsTheme>(),
+        &lastdrop_win::theme::read(),
+    );
     fill_choices(&window, &sources, strings);
     let range = Range::default();
     let range_index = Range::ALL.iter().position(|r| *r == range).unwrap_or(0);

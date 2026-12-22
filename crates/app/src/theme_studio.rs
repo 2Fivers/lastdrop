@@ -412,6 +412,10 @@ pub fn open(paths: &Paths, start: Option<&str>) -> Result<(), AppError> {
         .or_else(|| settings.theme.clone())
         .unwrap_or_else(|| lastdrop_core::theme::DEFAULT_ID.to_owned());
     let window = wiring::create_window(false, ui::ThemeStudioWindow::new)?;
+    crate::settings_window::set_colors(
+        &window.global::<ui::SettingsTheme>(),
+        &lastdrop_win::theme::read(),
+    );
     build(&window, paths, wording, &id);
     if let Err(e) = window.show() {
         release();
