@@ -181,9 +181,11 @@ fn disarm(host: isize, id: usize) {
     let _ = unsafe { KillTimer(Some(hwnd(host)), id) };
 }
 
-/// Puts the readout back on top of the topmost band (R§6.1 "Z-order").
+/// Puts the readout back on top of the topmost band (R§6.1 "Z-order"), unless the taskbar itself
+/// left that band: a full-screen app has the monitor, and the placement that follows hides the
+/// readout.
 fn reassert_topmost(handles: Handles) {
-    if !handles.visible || handles.readout == 0 {
+    if !handles.visible || handles.readout == 0 || !gather::is_topmost(hwnd(handles.taskbar)) {
         return;
     }
     // SAFETY: our own window; no activation, no move, no resize.
@@ -916,6 +918,8 @@ impl Host {
         self.last_rect = None;
         self.pointer.inside = false;
         self.pointer.pressed = false;
+        // A hidden window gets no `WM_MOUSELEAVE`: the next move over it asks for one again.
+        self.pointer.tracking = false;
         if self.pointer.hover_sent {
             self.pointer.hover_sent = false;
             disarm(raw(self.host_hwnd), T_LEAVE);

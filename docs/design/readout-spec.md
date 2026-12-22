@@ -305,6 +305,13 @@ HIDDEN       room < width(compact), or readout turned off, or full-screen app / 
 ```
 
 Going **up** a form needs `room ≥ width(form) + 8` (hysteresis, so a flickering app list cannot make it bounce).
+**Full-screen app** (a game, a film, a presentation): the readout is never above one. It follows the shell, which takes
+the taskbar out of the topmost band while a full-screen app has its monitor: a taskbar that is not topmost and is
+covered by a window above it hides its readout, also when the foreground is on another monitor or a small window is in
+front of the game. A frameless foreground window over the whole monitor hides it as well, before the shell has reacted.
+A readout hidden this way closes the hover card. Notifications are left to Windows, whose *Do not disturb* is on by
+default during games and full-screen apps.
+
 `room` = left edge of the overflow chevron (or of the notification area if there is no chevron) − 4 − (right edge of
 the rightmost taskbar app button + 8). Placement is a pure function of taskbar geometry (roadmap: "Bug-free by
 construction").

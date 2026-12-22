@@ -67,7 +67,7 @@ use lastdrop_win::flyout_pos::{self, Anchor, MonitorInfo};
 use lastdrop_win::geom::{Point, Rect, Size};
 use lastdrop_win::hotkey::HotkeyRegistration;
 use lastdrop_win::palette::{self, Argb};
-use lastdrop_win::placement::{Placement, TaskbarEdge};
+use lastdrop_win::placement::{HiddenReason, Placement, TaskbarEdge};
 use lastdrop_win::readout::{
     ReadoutConfig, ReadoutEvent, ReadoutHandle, SystemEvent, TaskbarTarget,
 };
@@ -1071,6 +1071,11 @@ pub fn on_readout_event(app: &App, event: ReadoutEvent) {
             taskbar,
             edge,
         } => {
+            if placement == Placement::Hidden(HiddenReason::FullScreen) {
+                // The card is topmost too, and a pointer at rest on the tray icon would keep it
+                // over the game or film.
+                hide_hover_card(app);
+            }
             app.rt.readout_rect.set(match placement {
                 Placement::Docked { rect, .. } | Placement::Floating { rect, .. } => Some(rect),
                 Placement::Hidden(_) => None,
