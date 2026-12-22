@@ -95,7 +95,8 @@ pub trait Provider: Send + Sync {
     /// [`fingerprint::file_fingerprint`]), so the scheduler can lift an auth stop when it changes
     /// (ARCHITECTURE: "stop on 401 until the credential file changes"). A missing file has one
     /// ([`fingerprint::ABSENT`]), so signing in lifts the stop. `None` when the provider cannot
-    /// tell: the stop then lasts until a manual refresh.
+    /// tell: the stop then lasts until a manual refresh, or an attempt in the hour after the user
+    /// opened the sign-in (`lastdrop_core::refresh::SourceState::sign_in_opened`).
     fn credential_fingerprint(
         &self,
         ctx: &FetchContext<'_>,

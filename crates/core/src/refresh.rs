@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::consts::{
     ADAPTIVE_IDLE_FACTOR, ADAPTIVE_IDLE_MAX, ADAPTIVE_OPEN_INTERVAL, BACKOFF_INITIAL, BACKOFF_MAX,
-    REFRESH_MINUTES_RANGE, RESET_REFRESH_JITTER_MAX, RESET_REFRESH_JITTER_MIN,
+    REFRESH_MINUTES_RANGE, RESET_REFRESH_JITTER_MAX, RESET_REFRESH_JITTER_MIN, SIGN_IN_RETRY_AFTER,
+    SIGN_IN_RETRY_FOR,
 };
 use crate::settings::RefreshInterval;
 use crate::stats::{FailureKind, reset_refresh_at};
@@ -76,6 +77,9 @@ pub struct SourceState {
     pub backoff_until: Option<Timestamp>,
     /// Stopped after an auth error until the credential fingerprint differs from this one.
     pub auth_stopped: Option<CredentialFingerprint>,
+    /// When the user last opened the vendor's sign-in for it (F§4.3 `Open sign-in…`), until a
+    /// success. An auth stop of a source without a fingerprint is retried for a while after it.
+    pub sign_in_opened: Option<Timestamp>,
     /// A job for this source is running (one job per source in flight).
     pub in_flight: bool,
 }
@@ -129,8 +133,10 @@ pub enum Due {
     /// service — and fetches only when it differs from [`SourceState::auth_stopped`]. Fingerprints
     /// are read on workers because the main thread does no I/O (ARCHITECTURE "Threads"); without
     /// probes an auth stop could never lift by itself ("stop on 401 until the credential file
-    /// changes"). Sources whose provider has no fingerprint (Meshy) get [`Due::Never`] instead and
-    /// are lifted when the settings window stores a new key (the dialog process tells the app).
+    /// changes"). Sources whose provider has no fingerprint get [`Due::Never`] instead: an API key's
+    /// (Meshy) is lifted when the settings window stores a new key (the dialog process tells the
+    /// app), a tool's own (Antigravity) is tried again after `Open sign-in…`
+    /// ([`SourceState::sign_in_opened`]).
     ProbeCredential(Timestamp),
     /// Not automatically: manual mode after the run's first read, paused, or auth-stopped
     /// without a fingerprint.
@@ -170,9 +176,10 @@ pub fn effective_interval(
 /// next reset refresh (R§3.9, `reset_refresh_at`), then pushed back to `backoff_until` and to
 /// `last_attempt + min_interval`. Auth-stopped: [`Due::At`] now when `input.credential` (the
 /// latest fingerprint a worker reported) differs from the stopped one, else
-/// [`Due::ProbeCredential`] (or [`Due::Never`] without a fingerprint). In manual mode
-/// [`Due::At`] now for a source not yet tried in this run, then [`Due::Never`] (reset refreshes
-/// are skipped there too); [`Due::Never`] while paused.
+/// [`Due::ProbeCredential`]; without a fingerprint [`Due::At`] for [`SIGN_IN_RETRY_FOR`] after the
+/// sign-in was opened, else [`Due::Never`]. In manual mode [`Due::At`] now for a source not yet
+/// tried in this run, then [`Due::Never`] (reset refreshes are skipped there too);
+/// [`Due::Never`] while paused.
 pub fn next_due(input: &PolicyInput<'_>) -> Due {
     let state = input.state;
     if state.in_flight {
@@ -220,7 +227,16 @@ pub fn next_due(input: &PolicyInput<'_>) -> Due {
                 };
                 Due::ProbeCredential(at)
             }
-            None => Due::Never,
+            // Nothing tells whether the user signed in: try, but only for a while after they
+            // opened the sign-in, not for ever.
+            None => state
+                .sign_in_opened
+                .and_then(|opened| {
+                    let first = add(opened, signed(SIGN_IN_RETRY_AFTER));
+                    let at = not_before_min(state.backoff_until.map_or(first, |b| first.max(b)));
+                    (at <= add(opened, signed(SIGN_IN_RETRY_FOR))).then_some(Due::At(at))
+                })
+                .unwrap_or(Due::Never),
         };
     }
 
@@ -295,6 +311,7 @@ pub fn record(
             state.consecutive_failures = 0;
             state.backoff_until = None;
             state.auth_stopped = None;
+            state.sign_in_opened = None;
         }
         AttemptResult::Failure {
             kind,
@@ -306,8 +323,9 @@ pub fn record(
             let wait = backoff(state.consecutive_failures, *retry_after, min_interval);
             state.backoff_until = Some(add(now, signed(wait)));
             if *kind == FailureKind::Auth {
-                // Without a fingerprint the stop is lifted only by a manual refresh or a new key
-                // (`Due::Never`); an empty fingerprint never equals a reported one.
+                // Without a fingerprint the stop is lifted only by a manual refresh, a new key or
+                // an attempt after `Open sign-in…` (`next_due`); an empty fingerprint never equals
+                // a reported one.
                 state.auth_stopped = Some(
                     credential
                         .clone()
@@ -478,6 +496,43 @@ mod tests {
         assert_eq!(next_due(&i), Due::At(ts(7)));
         i.credential = None;
         assert_eq!(next_due(&i), Due::Never);
+    }
+
+    #[test]
+    fn a_sign_in_without_a_fingerprint_is_retried_after_it_was_opened() {
+        const MIN10: Duration = Duration::from_secs(600);
+        let auth = AttemptResult::Failure {
+            kind: FailureKind::Auth,
+            retry_after: None,
+            throttled: false,
+            credential: None,
+        };
+        let mut s = SourceState::default();
+        record(&mut s, ts(0), ts(0), &auth, MIN10);
+        let due = |s: &SourceState, now: i64| {
+            let mut i = input(ts(now), s, &[]);
+            i.min_interval = MIN10;
+            next_due(&i)
+        };
+        assert_eq!(due(&s, 30), Due::Never, "nothing says the user signed in");
+
+        // Two minutes after the sign-in was opened, but never before the minimum interval.
+        s.sign_in_opened = Some(ts(3));
+        assert_eq!(due(&s, 3), Due::At(ts(10)));
+        s.sign_in_opened = Some(ts(100));
+        assert_eq!(due(&s, 100), Due::At(ts(102)));
+
+        // Still signed out: again with the back-off, for an hour.
+        let mut attempts = vec![];
+        while let Due::At(at) = due(&s, 100) {
+            attempts.push(at);
+            record(&mut s, at, at, &auth, MIN10);
+        }
+        assert_eq!(attempts, [ts(102), ts(112), ts(132)]);
+
+        // Signed in: over.
+        record(&mut s, ts(200), ts(200), &AttemptResult::Success, MIN10);
+        assert_eq!((s.auth_stopped, s.sign_in_opened), (None, None));
     }
 
     #[test]

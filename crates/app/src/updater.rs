@@ -47,6 +47,16 @@ pub enum UpdateState {
     Downloading(Offer),
 }
 
+impl UpdateState {
+    /// Takes over what a check found. A download that started while the check ran goes on: it
+    /// ends with [`on_fetched`], not with a check.
+    fn found(&mut self, found: UpdateState) {
+        if !matches!(self, UpdateState::Downloading(_)) {
+            *self = found;
+        }
+    }
+}
+
 /// What a check found.
 enum Checked {
     Offer(Offer),
@@ -167,11 +177,14 @@ fn on_checked(app: &App, result: Checked) {
                 // Kept in the state file by the rebuild below.
                 app.state.borrow_mut().update_announced = Some(offer.version.clone());
             }
-            *app.rt.update.borrow_mut() = UpdateState::Available(offer);
+            app.rt
+                .update
+                .borrow_mut()
+                .found(UpdateState::Available(offer));
         }
         Checked::UpToDate => {
             log::info!("update: up to date");
-            *app.rt.update.borrow_mut() = UpdateState::Idle;
+            app.rt.update.borrow_mut().found(UpdateState::Idle);
             if manual {
                 let body = text(
                     strings,
@@ -219,7 +232,7 @@ pub fn footer(app: &App, model: &mut FlyoutModel, strings: &dyn Strings) {
     });
 }
 
-/// The footer link: the pause's `Resume`, else the update's `Install`.
+/// The footer's `Install`: downloads the offered release, then starts its installer.
 pub fn install(app: &App) {
     let offer = match &*app.rt.update.borrow() {
         UpdateState::Available(offer) => offer.clone(),
@@ -228,6 +241,7 @@ pub fn install(app: &App) {
     *app.rt.update.borrow_mut() = UpdateState::Downloading(offer.clone());
     wiring::rebuild(app, jiff::Timestamp::now());
     let dir = app.paths.data.join("updates");
+    let offered = offer.clone();
     let spawned = std::thread::Builder::new()
         .name("update-download".to_owned())
         .spawn(move || {
@@ -237,7 +251,7 @@ pub fn install(app: &App) {
             });
         });
     if let Err(e) = spawned {
-        log::warn!("update: no thread to download: {e}");
+        not_installed(app, offered, &format!("no thread to download: {e}"));
     }
 }
 
@@ -271,7 +285,6 @@ fn fetch(offer: &Offer, dir: &Path) -> Result<PathBuf, String> {
 }
 
 fn on_fetched(app: &App, offer: Offer, result: Result<PathBuf, String>) {
-    let strings = app.state.borrow().strings;
     let started = result.and_then(|setup| {
         log::info!("update: installing {}", offer.version);
         std::process::Command::new(&setup)
@@ -283,19 +296,49 @@ fn on_fetched(app: &App, offer: Offer, result: Result<PathBuf, String>) {
     });
     match started {
         Ok(()) => wiring::quit(app),
-        Err(why) => {
-            log::warn!("update: not installed: {why}");
-            *app.rt.update.borrow_mut() = UpdateState::Available(offer);
-            let body = text(strings, Msg::UpdateFailed, &[("detail", &why)]);
-            notify(app, "Lastdrop", &body, true);
-            wiring::rebuild(app, jiff::Timestamp::now());
-        }
+        Err(why) => not_installed(app, offer, &why),
     }
+}
+
+/// The update stopped: says why, and the footer offers it again.
+fn not_installed(app: &App, offer: Offer, why: &str) {
+    log::warn!("update: not installed: {why}");
+    *app.rt.update.borrow_mut() = UpdateState::Available(offer);
+    let strings = app.state.borrow().strings;
+    let body = text(strings, Msg::UpdateFailed, &[("detail", why)]);
+    notify(app, "Lastdrop", &body, true);
+    wiring::rebuild(app, jiff::Timestamp::now());
 }
 
 #[cfg(test)]
 mod tests {
+    use lastdrop_core::update::Asset;
+
     use super::*;
+
+    #[test]
+    fn a_check_does_not_end_a_download() {
+        let asset = |name: &str| Asset {
+            name: name.to_owned(),
+            url: format!("https://github.com/{name}"),
+            size: 1,
+        };
+        let offer = |version: &str| Offer {
+            version: Version::parse(version).expect("a version"),
+            page: String::new(),
+            setup: asset(SETUP_ASSET),
+            sums: asset(SUMS_ASSET),
+        };
+        let available = UpdateState::Available(offer("0.3.0"));
+        for found in [available.clone(), UpdateState::Idle] {
+            let mut state = UpdateState::Downloading(offer("0.2.0"));
+            state.found(found.clone());
+            assert_eq!(state, UpdateState::Downloading(offer("0.2.0")));
+            let mut state = UpdateState::Available(offer("0.2.0"));
+            state.found(found.clone());
+            assert_eq!(state, found);
+        }
+    }
 
     #[test]
     fn each_version_is_announced_once_unless_asked() {

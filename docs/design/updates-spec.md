@@ -18,7 +18,8 @@ References: ARCHITECTURE "App", ROADMAP "Principles" (no telemetry).
   Settings asks the tray process to check at once (`Changes::check_updates`); a notification then
   says what was found, also when nothing was or the check failed, and the tray process answers
   the settings window, whose version card says it too (`dialog::answer_check`, settings-spec
-  §4). A *Check now* while a check runs is answered by that check; during a download, at once.
+  §4). A *Check now* while a check runs is answered by that check; during a download, at once. A check that ends during a
+  download changes nothing the footer shows.
 - **Privacy:** the only request Lastdrop makes that is not to a service whose usage it reads.
   It sends nothing about the user: GitHub sees the address and `User-Agent: Lastdrop/<version>`.
   Turning the check off stops it entirely.
@@ -52,8 +53,9 @@ The release's installer is the app itself: `Lastdrop-Setup.exe`.
   ends, and until then the file cannot be replaced nor its folder removed. While one still runs
   it checks the mutex again every second, so a Lastdrop that was only starting is asked to quit
   too. Then it copies itself to
-  `%LOCALAPPDATA%\Programs\Lastdrop\lastdrop.exe` (retrying for 10 s while a scanner holds the
-  file); writes `Lastdrop.lnk` in the Start menu's Programs folder and the "Installed apps" entry
+  `%LOCALAPPDATA%\Programs\Lastdrop\lastdrop.exe` (as `lastdrop.exe.new` in the same folder, flushed,
+  then renamed over the old one, so a full disk or a power cut never leaves half a program;
+  retrying for 10 s while a scanner holds the file); writes `Lastdrop.lnk` in the Start menu's Programs folder and the "Installed apps" entry
   (`HKCU\…\Uninstall\Lastdrop`: name, version, publisher 2Fivers (Adinosaur AB in 0.1.0; the
   next install or update rewrites it), icon, folder, size, `UninstallString` =
   `"…\lastdrop.exe" --uninstall`, `QuietUninstallString` = the same with `--quiet`); points "Start with Windows" at the installed copy when it was on for another copy,
@@ -78,12 +80,14 @@ The release's installer is the app itself: `Lastdrop-Setup.exe`.
     update from 0.1.x its windows keep the installer waiting until the user closes them.
 - **`--uninstall`** (from "Installed apps"): asks, quits the app and waits for it as above (not
   for itself: it runs from the installed `lastdrop.exe`), removes the Run value (if it is the
-  installed copy's), the shortcut and the entry, and has a hidden `cmd.exe` delete the install
-  folder two seconds after the uninstaller ends. Settings, history, themes and logs in
+  installed copy's), the shortcut and the entry, and says it is done, and as its last step
+  has a hidden `cmd.exe` delete the install folder two seconds later, when the uninstaller has
+  ended. Settings, history, themes and logs in
   `%APPDATA%\Lastdrop` and `%LOCALAPPDATA%\Lastdrop` stay. **`--uninstall --quiet`** neither
   asks nor tells: only the exit code and the log.
 - Failures are shown in a message box ("Lastdrop was not installed: …", "Lastdrop was not
-  uninstalled: …") and the folder is left as it was before the failing step.
+  uninstalled: …") and the folder is left as it was before the failing step. When an install or
+  update fails and Lastdrop ran before it, the Lastdrop that is installed starts again quietly.
 
 ## 3. Updating
 

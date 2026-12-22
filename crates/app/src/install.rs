@@ -19,6 +19,7 @@
 //! Threading: the installer's own process, main thread (and the logger's writer thread); no
 //! Slint, only message boxes.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -47,6 +48,10 @@ const QUIT_RESEND: Duration = Duration::from_secs(1);
 
 /// How long it retries replacing a file another process still holds (an anti-virus scan).
 const COPY_WAIT: Duration = Duration::from_secs(10);
+
+/// What the new program's file name ends with until it takes the old one's place
+/// ([`replace_file`]).
+const NEW_SUFFIX: &str = ".new";
 
 /// `CREATE_NO_WINDOW`.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -245,17 +250,40 @@ fn still_running(exe: &Path, until: Instant) -> Option<u32> {
     })
 }
 
-/// Copies `from` over `to`, retrying while another process holds `to`.
-fn copy_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
-    let start = Instant::now();
+/// Puts a copy of `from` in `to`'s place, or leaves `to` as it was: the copy is made beside it
+/// ([`NEW_SUFFIX`]), flushed to the disk, and only then renamed over it, so a full disk or a power
+/// cut never leaves half a program. Retries for `wait` while another process holds either file.
+fn replace_file(from: &Path, to: &Path, wait: Duration) -> std::io::Result<()> {
+    let mut name = to
+        .file_name()
+        .map(OsString::from)
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    name.push(NEW_SUFFIX);
+    let new = to.with_file_name(name);
+    let deadline = Instant::now() + wait;
+    let replaced = retry(deadline, || {
+        std::fs::copy(from, &new)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&new)?
+            .sync_all()
+    })
+    .and_then(|()| retry(deadline, || std::fs::rename(&new, to)));
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    replaced
+}
+
+/// Runs `step` until it works, or until `deadline` (its last error then).
+fn retry(deadline: Instant, step: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
     loop {
-        match std::fs::copy(from, to) {
-            Ok(_) => return Ok(()),
-            Err(e) if start.elapsed() < COPY_WAIT => {
+        match step() {
+            Err(e) if Instant::now() < deadline => {
                 log::info!("install: copy retried: {e}");
                 std::thread::sleep(Duration::from_millis(500));
             }
-            Err(e) => return Err(e),
+            done => return done,
         }
     }
 }
@@ -276,59 +304,75 @@ fn start(exe: &Path, quietly: bool) {
 }
 
 /// Installs this executable (updates-spec §2) and starts it, `quietly` or not. Returns a message
-/// for the user on failure.
-fn install(quietly: bool) -> Result<PathBuf, String> {
-    let strings = strings();
+/// for the user on failure; a Lastdrop that ran before (`update`: the app that started this
+/// installer and quit) is started again then, so a failed install does not leave the user
+/// without it.
+fn install(quietly: bool, update: bool) -> Result<(), String> {
     let dir = install_dir().ok_or_else(|| "%LOCALAPPDATA% is not set".to_owned())?;
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let target = dir.join(EXE_NAME);
-    if !quit_running_app(&target) {
+    let was_running = update || single_instance::app_running();
+    let installed = install_to(&dir, &target);
+    match &installed {
+        Ok(()) => start(&target, quietly),
+        Err(_) if was_running && target.is_file() && !single_instance::app_running() => {
+            log::info!("install: starting the installed Lastdrop again");
+            start(&target, true);
+        }
+        Err(_) => {}
+    }
+    installed
+}
+
+/// [`install`]'s steps, up to starting the installed app.
+fn install_to(dir: &Path, target: &Path) -> Result<(), String> {
+    let strings = strings();
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    if !quit_running_app(target) {
         return Err(strings.template(Msg::InstallStillRunning).to_owned());
     }
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let same = std::fs::canonicalize(&me).ok() == std::fs::canonicalize(&target).ok();
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let same = std::fs::canonicalize(&me).ok() == std::fs::canonicalize(target).ok();
     if !same {
-        copy_with_retry(&me, &target).map_err(|e| e.to_string())?;
+        replace_file(&me, target, COPY_WAIT).map_err(|e| e.to_string())?;
     }
     if let Some(programs) = win_install::start_menu_programs() {
         let _ = std::fs::create_dir_all(&programs);
         if let Err(e) = win_install::write_shortcut(
             &programs.join("Lastdrop.lnk"),
-            &target,
+            target,
             strings.template(Msg::InstallShortcut),
         ) {
             log::warn!("install: no Start menu shortcut: {e}");
         }
     }
-    let size_kb = std::fs::metadata(&target)
+    let size_kb = std::fs::metadata(target)
         .map(|m| u32::try_from(m.len() / 1024).unwrap_or(u32::MAX))
         .unwrap_or(0);
     win_install::write_uninstall_entry(&UninstallEntry {
         name: "Lastdrop",
         version: env!("CARGO_PKG_VERSION"),
-        exe: &target,
-        folder: &dir,
+        exe: target,
+        folder: dir,
         size_kb,
     })
     .map_err(|e| e.to_string())?;
     // "Start with Windows" names the installed copy when it is on ([`writes_run_value`]).
-    if let Some(before) = run_value(&target)
+    if let Some(before) = run_value(target)
         && writes_run_value(before, saved_settings().start_with_windows)
     {
-        match lastdrop_win::autostart::enable(&target) {
+        match lastdrop_win::autostart::enable(target) {
             Ok(()) => log::info!("install: Start with Windows names the installed copy"),
             Err(e) => log::warn!("install: Start with Windows not set: {e}"),
         }
     }
     log::info!("install: Lastdrop {} installed", env!("CARGO_PKG_VERSION"));
-    start(&target, quietly);
-    Ok(target)
+    Ok(())
 }
 
-/// Uninstalls (updates-spec §2): quits the app, removes the Run value, the shortcut and the
-/// "Installed apps" entry, and the install folder once this process has ended. Settings, history
-/// and logs stay.
-fn uninstall() -> Result<(), String> {
+/// Uninstalls (updates-spec §2): quits the app and removes the Run value, the shortcut and the
+/// "Installed apps" entry. Returns the install folder, which the caller removes as its last step
+/// ([`remove_folder_later`]). Settings, history and logs stay.
+fn uninstall() -> Result<PathBuf, String> {
     let strings = strings();
     let dir = install_dir().ok_or_else(|| "%LOCALAPPDATA% is not set".to_owned())?;
     if !quit_running_app(&dir.join(EXE_NAME)) {
@@ -341,16 +385,15 @@ fn uninstall() -> Result<(), String> {
         let _ = std::fs::remove_file(programs.join("Lastdrop.lnk"));
     }
     win_install::remove_uninstall_entry().map_err(|e| e.to_string())?;
-    remove_folder_later(&dir);
     log::info!(
         "uninstall: Lastdrop {} uninstalled",
         env!("CARGO_PKG_VERSION")
     );
-    Ok(())
+    Ok(dir)
 }
 
 /// Removes `dir` after this process ends (it may be running from it): a hidden `cmd.exe` waits
-/// two seconds and deletes it. Only Lastdrop's own install folder, and only a path `cmd` cannot
+/// two seconds and deletes it, so this is called last, with no message box left to answer. Only Lastdrop's own install folder, and only a path `cmd` cannot
 /// misread.
 fn remove_folder_later(dir: &Path) {
     let Some(text) = dir.to_str() else {
@@ -421,10 +464,10 @@ fn run_mode(mode: Mode) -> bool {
                 log::info!("install: not wanted");
                 return true;
             }
-            finish(Job::Install, install(false).map(|_| ()), strings)
+            finish(Job::Install, install(false, false), strings)
         }
         Mode::Install { update, quiet } => {
-            let result = install(update || quiet).map(|_| ());
+            let result = install(update || quiet, update);
             if update || quiet {
                 // Quietly: nothing is shown when it worked (the app starts again with
                 // `--autostart` and opens nothing, updates-spec §3), and the log says why when it
@@ -440,19 +483,29 @@ fn run_mode(mode: Mode) -> bool {
             }
             finish(Job::Install, result, strings)
         }
-        Mode::Uninstall { quiet: true } => {
-            let result = uninstall();
-            if let Err(e) = &result {
-                log::error!("uninstall: {e}");
-            }
-            result.is_ok()
-        }
-        Mode::Uninstall { quiet: false } => {
-            if !win_install::ask(title, strings.template(Msg::UninstallAsk)) {
+        Mode::Uninstall { quiet } => {
+            if !quiet && !win_install::ask(title, strings.template(Msg::UninstallAsk)) {
                 log::info!("uninstall: not wanted");
                 return true;
             }
-            finish(Job::Uninstall, uninstall(), strings)
+            let (folder, result) = match uninstall() {
+                Ok(dir) => (Some(dir), Ok(())),
+                Err(e) => (None, Err(e)),
+            };
+            let ok = if quiet {
+                if let Err(e) = &result {
+                    log::error!("uninstall: {e}");
+                }
+                result.is_ok()
+            } else {
+                finish(Job::Uninstall, result, strings)
+            };
+            // Last, once the message box is answered: until this process ends, its program
+            // cannot be deleted.
+            if let Some(dir) = folder {
+                remove_folder_later(&dir);
+            }
+            ok
         }
     }
 }
@@ -541,6 +594,43 @@ mod tests {
         // still say on, and writes nothing when they say off.
         assert!(writes_run_value(RunValue::Missing, true));
         assert!(!writes_run_value(RunValue::Missing, false));
+    }
+
+    #[test]
+    fn a_program_is_replaced_whole_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("lastdrop-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let (from, to) = (dir.join("Lastdrop-Setup.exe"), dir.join(EXE_NAME));
+        let files = || {
+            let mut names: Vec<_> = std::fs::read_dir(&dir)
+                .expect("the folder")
+                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .collect();
+            names.sort();
+            names
+        };
+        std::fs::write(&from, "new").expect("written");
+
+        // A first install, then an update over an older program.
+        replace_file(&from, &to, Duration::ZERO).expect("installed");
+        std::fs::write(&to, "an older program").expect("written");
+        replace_file(&from, &to, Duration::ZERO).expect("replaced");
+        assert_eq!(std::fs::read_to_string(&to).expect("read"), "new");
+        assert_eq!(files(), ["Lastdrop-Setup.exe", EXE_NAME]);
+
+        // One that cannot be copied leaves the old one, and nothing beside it.
+        std::fs::write(&to, "an older program").expect("written");
+        assert!(replace_file(&dir.join("missing.exe"), &to, Duration::ZERO).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&to).expect("read"),
+            "an older program"
+        );
+        // Nor does one whose place cannot be taken (a folder is there).
+        let taken = dir.join("taken.exe");
+        std::fs::create_dir_all(taken.join("full")).expect("a folder");
+        assert!(replace_file(&from, &taken, Duration::ZERO).is_err());
+        assert_eq!(files(), ["Lastdrop-Setup.exe", EXE_NAME, "taken.exe"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

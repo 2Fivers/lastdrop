@@ -14,7 +14,9 @@ use crate::glyph::{Icon, ProviderGlyph, SeverityGlyph};
 use crate::grammar::TextContext;
 use crate::grammar::a11y::{balance_sentence, runout_point};
 use crate::grammar::cells::{back_text, course_pct, pct, reason_text, resets_at, t_out};
-use crate::grammar::numbers::{amount, balance_duration_words, percent, share_pct, unit_word};
+use crate::grammar::numbers::{
+    balance_amount, balance_duration_words, percent, share_pct, unit_word,
+};
 use crate::grammar::strings::{Msg, Strings, capitalise, fill, text};
 use crate::grammar::time::{
     age_long_min1, age_token, card_date, card_time, long_duration, round_min, runout_text,
@@ -291,8 +293,8 @@ fn card_balance(a: &Assessment, b: &BalanceAssessment, cx: &TextContext<'_>) -> 
             s,
             Msg::CardBalanceLeft,
             &[
-                ("amount", &amount(b.amount, cx.locale)),
-                ("ref", &amount(stats.reference, cx.locale)),
+                ("amount", &balance_amount(b.amount, &b.unit, cx.locale)),
+                ("ref", &balance_amount(stats.reference, &b.unit, cx.locale)),
                 // `1 of 100 credits left`: the unit counts the top-up.
                 ("unit", &unit_word(&b.unit, stats.reference, s)),
             ],
@@ -303,7 +305,10 @@ fn card_balance(a: &Assessment, b: &BalanceAssessment, cx: &TextContext<'_>) -> 
             text(
                 s,
                 Msg::CardBalanceRate,
-                &[("burn", &amount(stats.burn_per_day, cx.locale))],
+                &[(
+                    "burn",
+                    &balance_amount(stats.burn_per_day, &b.unit, cx.locale),
+                )],
             )
         }),
         // An empty balance keeps its rate but has no date to last until.
@@ -443,7 +448,7 @@ fn also_tracked(
                 ],
             )),
             value: match balance(a) {
-                Some(b) => amount(b.amount, cx.locale),
+                Some(b) => balance_amount(b.amount, &b.unit, cx.locale),
                 None if a.state == RowState::Ended => s.template(Msg::NoReset).to_owned(),
                 None => percent(pct(a), cx.locale),
             },

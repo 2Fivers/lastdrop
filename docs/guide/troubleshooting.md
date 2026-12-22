@@ -20,6 +20,8 @@ terminal with the right command:
 
 Once the tool has signed in again, Lastdrop notices the changed sign-in file and reads again by
 itself, at the latest after one refresh interval. **Refresh now** in the tray menu tries at once.
+Antigravity keeps no file Lastdrop could watch: after *Open sign-in…* Lastdrop tries again by itself
+for an hour. If you signed in some other way, choose **Refresh now**.
 
 Claude has more than one source. If Claude Code's sign-in cannot be used, Lastdrop still shows the
 numbers Claude Desktop last received, or the ones Claude Code cached, so the card can show numbers
