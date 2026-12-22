@@ -2397,7 +2397,7 @@ dependencies = [
 
 [[package]]
 name = "lastdrop"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "jiff",
  "lastdrop-core",
@@ -2415,7 +2415,7 @@ dependencies = [
 
 [[package]]
 name = "lastdrop-core"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "jiff",
  "serde",
@@ -2425,7 +2425,7 @@ dependencies = [
 
 [[package]]
 name = "lastdrop-providers"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "brotli-decompressor",
  "flate2",
@@ -2442,7 +2442,7 @@ dependencies = [
 
 [[package]]
 name = "lastdrop-win"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "lastdrop-core",
  "log",
