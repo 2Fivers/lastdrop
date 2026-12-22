@@ -66,8 +66,7 @@ use crate::theme::{self, ThemeInfo};
 pub(super) const WM_MAILBOX: u32 = WM_APP + 1;
 /// Destroy the windows and end the thread.
 pub(super) const WM_STOP: u32 = WM_APP + 2;
-/// An occupancy answer: `wParam` 1 = measured (`lParam` = rightmost right, `isize::MIN` = no
-/// buttons), 0 = unknown.
+/// An occupancy answer ([`encode_occupancy`]).
 const WM_OCCUPANCY: u32 = WM_APP + 3;
 /// UI Automation `Invoke` on the root.
 const WM_INVOKED: u32 = WM_APP + 4;

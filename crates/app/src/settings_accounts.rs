@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use lastdrop_core::grammar::strings::text;
 use lastdrop_core::grammar::{Msg, Strings};
 use lastdrop_core::model::{AccountKey, Identity, ProviderId, SourceKey};
-use lastdrop_core::settings::{AccountSettings, ReadoutContent, Settings, SourceSettings};
+use lastdrop_core::settings::{AccountSettings, Settings, SourceSettings};
 use lastdrop_providers::discover::{self, Candidate};
 use lastdrop_providers::io::{Env, Fs};
 use lastdrop_providers::{AccountSource, identity};
@@ -416,25 +416,6 @@ pub fn add(
     Ok(key)
 }
 
-/// Removes the account at `index` of `provider`, unless it is the service's last one (turn the
-/// service off instead), and the readout pins of its meters. Returns whether it was removed.
-pub fn remove(settings: &mut Settings, provider: ProviderId, index: usize) -> bool {
-    let Some(p) = settings.provider_mut(provider) else {
-        return false;
-    };
-    if p.accounts.len() < 2 || index >= p.accounts.len() {
-        return false;
-    }
-    let removed = p.accounts.remove(index);
-    if let ReadoutContent::Pinned(pins) = &mut settings.readout.content {
-        pins.retain(|k| !(k.provider == provider && k.account == removed.key));
-        if pins.is_empty() {
-            settings.readout.content = ReadoutContent::Auto;
-        }
-    }
-    true
-}
-
 /// A name as a folder suffix (accounts-spec §7): lower case, every character outside
 /// `a-z 0-9 - _` replaced by `-`, runs of `-` as one, none at the ends; `account` when nothing is
 /// left.
@@ -488,7 +469,7 @@ mod tests {
     use super::*;
     use jiff::Timestamp;
     use lastdrop_core::grammar::{English, Swedish};
-    use lastdrop_core::model::{AccountIdentity, MeterId, MeterKey};
+    use lastdrop_core::model::AccountIdentity;
     use lastdrop_core::secret::SecretString;
     use lastdrop_providers::fakes::{FakeEnv, FakeFs};
 
@@ -704,7 +685,11 @@ mod tests {
         );
 
         // The default folder, removed and added again, is the default source once more.
-        assert!(remove(&mut settings, ProviderId::Claude, 0));
+        settings
+            .provider_mut(ProviderId::Claude)
+            .expect("Claude")
+            .accounts
+            .remove(0);
         let key = add(
             &mut settings,
             &info,
@@ -730,29 +715,6 @@ mod tests {
             Err(NotAdded::NoService),
             "Meshy has no folders"
         );
-    }
-
-    #[test]
-    fn removing_keeps_the_last_account_and_drops_its_pins() {
-        let (mut settings, _) = two_claude(Identity::SignedOut, Identity::SignedOut);
-        let work = accounts_of(&settings, ProviderId::Claude)[1].key.clone();
-        let pin = |account: AccountKey| MeterKey {
-            provider: ProviderId::Claude,
-            account,
-            meter: MeterId::new(MeterId::WEEKLY),
-        };
-        settings.readout.content =
-            ReadoutContent::Pinned(vec![pin(work), pin(AccountKey::primary())]);
-        assert!(remove(&mut settings, ProviderId::Claude, 1));
-        assert_eq!(
-            settings.readout.content,
-            ReadoutContent::Pinned(vec![pin(AccountKey::primary())])
-        );
-        assert!(
-            !remove(&mut settings, ProviderId::Claude, 0),
-            "the last one stays"
-        );
-        assert!(!remove(&mut settings, ProviderId::Claude, 5));
     }
 
     #[test]

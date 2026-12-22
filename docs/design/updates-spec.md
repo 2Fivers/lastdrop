@@ -98,7 +98,7 @@ The release's installer is the app itself: `Lastdrop-Setup.exe`.
    lists; otherwise it is deleted and a notification says why.
 3. The app starts `Lastdrop-Setup.exe --install --update` and quits. The installer waits for its
    process to end (§2), replaces `lastdrop.exe`, and starts it again with `--autostart` (nothing
-   opens).
+   opens). Two minutes later the new version deletes the installer.
 
 The checksum guards against a broken or truncated download, not against a compromised release
 repository; Authenticode signing (§4) is what will. Once releases are signed, the app should also

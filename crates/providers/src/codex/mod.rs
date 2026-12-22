@@ -113,7 +113,7 @@ pub struct CodexUsage {
     /// credits, with unlimited credits, or when the source does not say.
     pub credits: Option<f64>,
     /// When the values were computed (the rollout event's timestamp; `None` from
-    /// [`app_server::fetch`], which answers live: the provider dates the answer when it keeps it
+    /// [`app_server::run`], which answers live: the provider dates the answer when it keeps it
     /// to stand in between starts).
     pub measured_at: Option<Timestamp>,
 }

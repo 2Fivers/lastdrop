@@ -163,18 +163,16 @@ fn run(shared: &Shared, sink: &dyn Fn(OccupancyResult)) {
             // SAFETY: initializes COM for this thread; balanced by CoUninitialize below on
             // success.
             let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            if com.is_ok() {
-                automation = match Automation::new() {
-                    Ok(a) => Some(a),
-                    Err(e) => {
-                        log::warn!("UI Automation unavailable: {e}");
-                        None
-                    }
-                };
-            } else {
+            if com.is_err() {
                 log::warn!("COM initialization failed on the occupancy thread: {com:?}");
             }
             com_ok = Some(com.is_ok());
+        }
+        // Tried again on every request until it works: it can fail while Windows signs in.
+        if com_ok == Some(true) && automation.is_none() {
+            automation = Automation::new()
+                .inspect_err(|e| log::warn!("UI Automation unavailable: {e}"))
+                .ok();
         }
         let result = match &automation {
             Some(a) => match measure(a, hwnd) {

@@ -1,4 +1,4 @@
-//! Source 1: Claude Desktop's `plan-usage-history.json` (no token needed).
+//! Source: Claude Desktop's `plan-usage-history.json` (no token needed).
 //!
 //! The file lives in Claude Desktop's data folder (`AccountSource::Claude::desktop_dir`,
 //! `%APPDATA%\Claude`). The Microsoft Store (MSIX) build writes it to the package's private copy
