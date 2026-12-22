@@ -1,0 +1,497 @@
+// What the settings window's pages are made of (settings-spec §4): the data Rust fills, the texts,
+// and the rows and panels that hold no page state. The window itself is in settings.slint.
+
+import { Button, LineEdit, ComboBox } from "std-widgets.slint";
+import { SettingsTheme, GroupHeading, PageNote, StatusNote, StackedRow } from "settings_controls.slint";
+import { GlyphData, ProviderGlyph } from "common.slint";
+
+// What a service row's expander holds (settings-spec §4), from the service's capabilities: the
+// accounts of a service whose accounts are folders (Claude, Codex), the API key of a service read
+// with a key stored here (Meshy, OpenCode Go, described services), or nothing.
+export enum ServiceKind { none, accounts, key }
+
+// One service of the service list: its glyph, name, one line on how it is read or its state, on
+// or off, and what its expander holds. `block` is its accounts block (an index into
+// `account-blocks`), `key-row` its API key row (an index into `api-keys`), -1 when it has none;
+// `toggle-label` the expander button's accessible name ("Claude accounts", "Meshy API key").
+export struct ProviderRow {
+    id: string,
+    name: string,
+    enabled: bool,
+    glyph: GlyphData,
+    description: string,
+    kind: ServiceKind,
+    expanded: bool,
+    block: int,
+    key-row: int,
+    toggle-label: string,
+}
+
+// One meter type of a service in the Meters list (settings `hidden_meters`, per service; F§2.2):
+// its short name (`5-hour limit`, `Veckogränsen`), shown or hidden, and its check box's
+// accessible name (`Show Claude 5-hour limit`).
+export struct MeterType {
+    label: string,
+    shown: bool,
+    show-label: string,
+}
+
+// A service's card in the Meters list: its glyph and name, and its meter types (Rust updates
+// them in place).
+export struct MeterGroup {
+    name: string,
+    glyph: GlyphData,
+    types: [MeterType],
+}
+
+// The API key of one service: the box's placeholder, whether a key is stored, what the last Save
+// or Remove did, the note under it (Credential Manager) and the accessible names of the box, Save
+// key and Remove ("Save the Meshy API key"). The key itself is never shown or kept here.
+export struct ApiKeyRow {
+    placeholder: string,
+    stored: bool,
+    status: string,
+    note: string,
+    box-label: string,
+    save-label: string,
+    remove-label: string,
+}
+
+// One account of Claude Code or Codex (accounts-spec §7): its key (`default`, `f-…`: never an
+// e-mail address), its name (alias, e-mail or `Account 2`), its folder, who is signed in there,
+// its alias, whether it may be removed (not the last one of its service) and the alias box's
+// accessible name. Rust updates rows in place; `revision` changes when Rust sets the alias box's
+// text (after its edit committed).
+export struct AccountRow {
+    id: string,
+    name: string,
+    folder: string,
+    status: string,
+    alias: string,
+    alias-label: string,
+    remove-label: string,
+    removable: bool,
+    revision: int,
+}
+
+// A folder found on this PC that is not an account yet (accounts-spec §6).
+export struct FoundFolder {
+    folder: string,
+    status: string,
+}
+
+// The accounts of one service, with its folders found on this PC and the line under a new
+// account's name box ("Opens Claude Code's sign-in in a terminal."). Set once; its rows change in
+// place, and what the last action did is in the window's `block-status`.
+export struct AccountBlock {
+    accounts: [AccountRow],
+    found: [FoundFolder],
+    new-note: string,
+}
+
+// The window's fixed texts (`settings.*` strings), from Rust.
+export struct SettingsTexts {
+    title: string,
+    page-services: string,
+    page-services-description: string,
+    page-display: string,
+    page-display-description: string,
+    page-notifications: string,
+    page-general: string,
+    accounts-alias: string,
+    accounts-alias-none: string,
+    accounts-remove: string,
+    accounts-found: string,
+    accounts-add: string,
+    accounts-add-folder: string,
+    accounts-new: string,
+    accounts-new-open: string,
+    accounts-new-name: string,
+    accounts-new-create: string,
+    accounts-new-cancel: string,
+    privacy: string,
+    privacy-hide: string,
+    privacy-hide-description: string,
+    custom: string,
+    custom-add: string,
+    custom-add-description: string,
+    custom-open: string,
+    custom-open-label: string,
+    key-label: string,
+    key-save: string,
+    key-remove: string,
+    refresh: string,
+    refresh-check: string,
+    appearance: string,
+    theme: string,
+    theme-studio: string,
+    theme-hint: string,
+    theme-folder: string,
+    updates: string,
+    updates-check: string,
+    updates-now: string,
+    updates-hint: string,
+    version: string,
+    readout: string,
+    readout-show: string,
+    readout-every: string,
+    readout-rows: string,
+    readout-auto: string,
+    readout-pinned: string,
+    readout-choosing: string,
+    pins-first: string,
+    pins-second: string,
+    readout-times: string,
+    readout-clock: string,
+    readout-relative: string,
+    meters: string,
+    meters-hint: string,
+    meters-empty: string,
+    meters-empty-link: string,
+    notify-on: string,
+    notify-levels: string,
+    notify-and: string,
+    notify-also: string,
+    notify-used-up: string,
+    notify-resets: string,
+    notify-low: string,
+    notify-hint: string,
+    shortcut: string,
+    shortcut-on: string,
+    shortcut-ctrl: string,
+    shortcut-alt: string,
+    shortcut-shift: string,
+    shortcut-win: string,
+    shortcut-key: string,
+    language: string,
+    language-hint: string,
+    startup-on: string,
+    retry: string,
+    discard: string,
+    not-saved-title: string,
+}
+
+// A line saying what went wrong in a card (the shortcut, start with Windows): a live region, so
+// a screen reader says it when it appears or changes (settings-spec §8).
+export component ErrorNote inherits Text {
+    font-size: 12px;
+    color: SettingsTheme.critical;
+    wrap: word-wrap;
+    accessible-role: text;
+    accessible-live-region: polite;
+}
+
+// A row of a grouped card holding one check box with its own label.
+export component CheckRow inherits Rectangle {
+    in property <bool> divider;
+    in property <length> indent: 0px;
+    min-height: 44px;
+    if root.divider: Rectangle {
+        y: 0px;
+        height: 1px;
+        background: SettingsTheme.divider;
+    }
+    HorizontalLayout {
+        padding-left: 16px + root.indent;
+        padding-right: 16px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        alignment: start;
+        @children
+    }
+}
+
+// A pin slot's row (settings-spec §4): its header with its list beside it, the list under the
+// header in a narrow column, as wide as the column allows (the choices name a service, an account
+// and a meter). Placed by hand, so a resize keeps the list and its focus. A divider above.
+export component PinSlotRow inherits Rectangle {
+    in property <string> header;
+    in property <bool> enabled: true;
+    in property <bool> narrow;
+    in property <length> indent;
+    in property <[string]> choices;
+    in-out property <int> current-index;
+    callback selected(int);
+    // The list got or lost the keyboard focus (its open popup counts as the list).
+    callback focus-changed(bool);
+    public function focus-list() {
+        list.focus();
+    }
+    property <bool> list-focused: list.has-focus;
+    changed list-focused => {
+        root.focus-changed(self.list-focused);
+    }
+    property <length> inner: self.width - 32px - root.indent;
+    property <length> list-width: root.narrow ? min(self.inner, 360px) : min(340px, self.inner - 16px - 140px);
+    height: root.narrow
+        ? 10px + label.preferred-height + 8px + list.min-height + 12px
+        : max(48px, max(label.preferred-height, list.min-height) + 20px);
+    accessible-role: groupbox;
+    accessible-label: root.header;
+
+    Rectangle {
+        y: 0px;
+        height: 1px;
+        background: SettingsTheme.divider;
+    }
+    label := Text {
+        x: 16px + root.indent;
+        y: root.narrow ? 10px : (parent.height - self.height) / 2;
+        width: root.narrow ? parent.inner : parent.inner - root.list-width - 16px;
+        height: self.preferred-height;
+        text: root.header;
+        font-size: 14px;
+        color: root.enabled ? SettingsTheme.text-primary : SettingsTheme.text-disabled;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+    list := ComboBox {
+        x: root.narrow ? 16px + root.indent : parent.width - 16px - root.list-width;
+        y: root.narrow ? label.y + label.height + 8px : (parent.height - self.height) / 2;
+        width: root.list-width;
+        height: self.min-height;
+        model: root.choices;
+        current-index <=> root.current-index;
+        enabled: root.enabled;
+        accessible-label: root.header;
+        selected => {
+            root.selected(self.current-index);
+        }
+    }
+}
+
+// The keyboard shortcut's keys (settings-spec §4): the modifiers as toggle buttons, the key in a
+// box with its label beside them (under them when they do not fit; placed by hand, so a resize
+// keeps the box and its focus), then the shortcut they make ("Ctrl + Alt + L"), a live region a
+// screen reader says when it changes. Rust composes the preview in the window's language.
+export component ShortcutEditor inherits Rectangle {
+    in property <string> ctrl-label;
+    in property <string> alt-label;
+    in property <string> shift-label;
+    in property <string> win-label;
+    in property <string> key-label;
+    in property <string> preview;
+    in-out property <bool> ctrl;
+    in-out property <bool> alt;
+    in-out property <bool> shift;
+    in-out property <bool> win;
+    in-out property <string> key;
+    // A toggle or the key changed (Rust reads the window's hotkey-* properties).
+    callback edited();
+    property <bool> one-line: modifiers.min-width + 24px + key-group.min-width <= self.width;
+    height: preview-text.y + preview-text.height;
+
+    modifiers := HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: self.min-width;
+        height: self.min-height;
+        spacing: 4px;
+        Button {
+            text: root.ctrl-label;
+            checkable: true;
+            checked <=> root.ctrl;
+            clicked => {
+                root.edited();
+            }
+        }
+        Button {
+            text: root.alt-label;
+            checkable: true;
+            checked <=> root.alt;
+            clicked => {
+                root.edited();
+            }
+        }
+        Button {
+            text: root.shift-label;
+            checkable: true;
+            checked <=> root.shift;
+            clicked => {
+                root.edited();
+            }
+        }
+        Button {
+            text: root.win-label;
+            checkable: true;
+            checked <=> root.win;
+            clicked => {
+                root.edited();
+            }
+        }
+    }
+    key-group := HorizontalLayout {
+        x: root.one-line ? modifiers.width + 24px : 0px;
+        y: root.one-line ? 0px : modifiers.height + 8px;
+        width: self.min-width;
+        height: max(modifiers.height, self.min-height);
+        spacing: 8px;
+        Text {
+            text: root.key-label;
+            font-size: 14px;
+            color: SettingsTheme.text-primary;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+        LineEdit {
+            width: 72px;
+            accessible-label: root.key-label;
+            text <=> root.key;
+            edited => {
+                root.edited();
+            }
+        }
+    }
+    preview-text := Text {
+        x: 0px;
+        y: key-group.y + key-group.height + 12px;
+        width: parent.width;
+        height: self.preferred-height;
+        text: root.preview;
+        font-size: 14px;
+        font-weight: 600;
+        color: SettingsTheme.text-primary;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-live-region: polite;
+    }
+}
+
+// The first row of a service's card in the Meters list: its glyph and its name.
+export component ServiceHeaderRow inherits Rectangle {
+    in property <string> name;
+    in property <GlyphData> glyph;
+    min-height: 48px;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 16px;
+        if root.glyph.commands != "" || root.glyph.monogram != "": VerticalLayout {
+            alignment: center;
+            ProviderGlyph {
+                glyph: root.glyph;
+                size: 20px;
+                foreground: SettingsTheme.text-primary;
+            }
+        }
+        Text {
+            text: root.name;
+            font-size: 14px;
+            font-weight: 600;
+            color: SettingsTheme.text-primary;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+    }
+}
+
+// A page's title (28 px semibold, Display) and its one-line description.
+export component PageHeader inherits VerticalLayout {
+    in property <string> title;
+    in property <string> description;
+    padding-top: 28px;
+    padding-bottom: 12px;
+    spacing: 4px;
+    Text {
+        text: root.title;
+        font-family: SettingsTheme.font-display;
+        font-size: 28px;
+        font-weight: 600;
+        color: SettingsTheme.text-primary;
+        wrap: word-wrap;
+        accessible-role: text;
+    }
+    if root.description != "": Text {
+        text: root.description;
+        font-size: 14px;
+        color: SettingsTheme.text-secondary;
+        wrap: word-wrap;
+    }
+}
+
+// A group heading with 24 px above it and 8 px below (with the page's 4 px spacing).
+export component GroupHeader inherits VerticalLayout {
+    in property <string> text;
+    in property <string> description;
+    padding-top: 20px;
+    padding-bottom: 4px;
+    spacing: 2px;
+    GroupHeading {
+        text: root.text;
+    }
+    if root.description != "": PageNote {
+        text: root.description;
+    }
+}
+
+// The API key of one service (settings-spec §5.6): the box, Save, Remove, what the last action did
+// and where the key is kept. The typed key leaves only through `save`.
+export component ApiKeyPanel inherits StackedRow {
+    in property <SettingsTexts> texts;
+    in property <ApiKeyRow> data;
+    in property <bool> narrow;
+    in property <int> shown-page;
+    callback save(string);
+    callback remove();
+    header: root.texts.key-label;
+    divider: true;
+    // A key typed but not saved is not kept when the page
+    // changes (nor when the expander closes: the box goes).
+    changed shown-page => {
+        key-box.text = "";
+    }
+    FlexboxLayout {
+        spacing: 8px;
+        flex-direction: root.narrow ? FlexboxLayoutDirection.column : FlexboxLayoutDirection.row;
+        flex-wrap: FlexboxLayoutWrap.no-wrap;
+        alignment: stretch;
+        cross-axis-alignment: root.narrow ? CrossAxisAlignment.stretch : CrossAxisAlignment.center;
+        key-box := LineEdit {
+            placeholder-text: root.data.placeholder;
+            accessible-label: root.data.box-label;
+            input-type: password;
+            min-width: 160px;
+            horizontal-stretch: 1;
+            accepted => {
+                if (self.text != "") {
+                    root.save(self.text);
+                    self.text = "";
+                }
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            alignment: start;
+            spacing: 8px;
+            Button {
+                text: root.texts.key-save;
+                accessible-label: root.data.save-label;
+                enabled: key-box.text != "";
+                clicked => {
+                    root.save(key-box.text);
+                    key-box.text = "";
+                }
+            }
+            if root.data.stored: Button {
+                text: root.texts.key-remove;
+                accessible-label: root.data.remove-label;
+                // The button goes with the key: the
+                // focus goes back to the box.
+                clicked => {
+                    root.remove();
+                    key-box.focus();
+                }
+            }
+        }
+    }
+    if root.data.status != "": StatusNote {
+        text: root.data.status;
+    }
+    PageNote {
+        text: root.data.note;
+    }
+}
