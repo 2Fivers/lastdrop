@@ -165,7 +165,8 @@ N        = whole minutes from floor_min(now) to round_min(t_out), at least 1    
 ref       = balance right after the most recent top-up (an increase ≥ 1 % of the balance)
             else the highest balance seen in the last 30 days; never below the current balance
 u         = 1 − balance / ref                        // share of the last top-up spent; drawn like a window fill
-burn      = (sum of decreases over the last 7 days) / 7    // units per day; increases (top-ups) ignored
+days      = days the history covers, at most 7 and at least 2   // fewer than 7 only in a balance's first week
+burn      = (sum of decreases over the last 7 days) / days      // units per day; increases (top-ups) ignored
 valid     = history covers ≥ 48 h
 days_left = balance / burn  (burn > 0), else none ("no recent use")
 t_out     = now + days_left

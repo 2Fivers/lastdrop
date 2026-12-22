@@ -46,13 +46,13 @@ use lastdrop_core::consts::layout::{
 };
 use lastdrop_core::consts::{ADAPTIVE_IDLE_AFTER, FLYOUT_TOGGLE_DEBOUNCE, MINUTE_TICK_OFFSET};
 use lastdrop_core::flyout::{
-    CardAction, CardBody, CardModel, FlyoutModel, MessageKind, MeterRowModel, RightKind,
+    BalanceBodyModel, CardAction, CardModel, FlyoutModel, MessageKind, MeterRowModel, RightKind,
     SparkModel, Tone, build_flyout, spark_geometry,
 };
 use lastdrop_core::glyph::{Icon, ProviderGlyph, SeverityGlyph, provider_paths};
 use lastdrop_core::grammar::strings::text;
 use lastdrop_core::grammar::{Msg, Strings};
-use lastdrop_core::model::{MeterKey, SourceKey, catalog};
+use lastdrop_core::model::{MeterKey, SourceKey};
 use lastdrop_core::notify::NotificationModel;
 use lastdrop_core::readout::bar::{BarGeometry, bar_geometry};
 use lastdrop_core::readout::hovercard::{AlsoLine, CardMeter, HoverCardModel};
@@ -1926,21 +1926,15 @@ fn card_menus(model: &FlyoutModel, st: &AppState) -> (Vec<CardMenu>, Vec<CardRef
         .unzip()
 }
 
-/// The meters of a card with their names (rows, or the balance).
+/// The meters of a card with their names (its limits, then its balances).
 fn card_meter_keys(card: &CardModel) -> Vec<(MeterKey, String)> {
-    match &card.body {
-        CardBody::Meters(rows) => rows
-            .iter()
-            .map(|r| (r.key.clone(), r.name.clone()))
-            .collect(),
-        CardBody::Balance(b) => {
-            let name = catalog(b.key.provider)
-                .iter()
-                .find(|d| d.id == b.key.meter.0)
-                .map_or_else(|| b.key.meter.0.clone(), |d| d.name.to_owned());
-            vec![(b.key.clone(), name)]
-        }
-    }
+    let body = &card.body;
+    let meters = body.meters.iter().map(|r| (&r.key, &r.name));
+    let balances = body.balances.iter().map(|b| (&b.key, &b.name));
+    meters
+        .chain(balances)
+        .map(|(key, name)| (key.clone(), name.clone()))
+        .collect()
 }
 
 /// The card menu of one card (F§9): `Refresh {service}`, the usage page, the pin checklist.
@@ -2439,9 +2433,8 @@ fn message_kind(kind: MessageKind) -> i32 {
 }
 
 /// A card at `scale`: `plan: None` → `""`; `message` → `msg-kind` (`MessageKind` position + 1,
-/// 0 = none), `msg-lead`, `msg-text`, `msg-action` (link label); `CardBody::Balance` →
-/// `is-balance`, `amount`, `unit`, `forecast`, `forecast-tone` (Warning → caution, Critical →
-/// critical, else calm), `burn` (= `spent`), `until`, `balance-a11y`; the card menu from `menu`.
+/// 0 = none), `msg-lead`, `msg-text`, `msg-action` (link label); the body → `meters` and
+/// `balances` ([`balance_data`]); the card menu from `menu`.
 pub fn card_data(card: &CardModel, scale: f64, menu: &CardMenu) -> ui::CardData {
     let (msg_kind, msg_lead, msg_text, msg_action) = match &card.message {
         None => (0, "", "", ""),
@@ -2452,7 +2445,7 @@ pub fn card_data(card: &CardModel, scale: f64, menu: &CardMenu) -> ui::CardData 
             m.action.as_ref().map_or("", |a| a.label.as_str()),
         ),
     };
-    let mut data = ui::CardData {
+    ui::CardData {
         glyph: glyph_data(&card.glyph),
         name: card.name.as_str().into(),
         plan: card.plan.as_deref().unwrap_or_default().into(),
@@ -2461,15 +2454,20 @@ pub fn card_data(card: &CardModel, scale: f64, menu: &CardMenu) -> ui::CardData 
         msg_lead: msg_lead.into(),
         msg_text: wrapping(msg_text),
         msg_action: msg_action.into(),
-        meters: model(Vec::new()),
-        is_balance: false,
-        amount: SharedString::new(),
-        unit: SharedString::new(),
-        forecast: SharedString::new(),
-        forecast_tone: ui::Tone::Calm,
-        burn: SharedString::new(),
-        until: SharedString::new(),
-        balance_a11y: SharedString::new(),
+        meters: model(
+            card.body
+                .meters
+                .iter()
+                .map(|r| meter_data(r, scale))
+                .collect(),
+        ),
+        balances: model(
+            card.body
+                .balances
+                .iter()
+                .map(|b| balance_data(b, card.body.names_balances()))
+                .collect(),
+        ),
         spark: spark_data(&card.spark, scale),
         a11y: card.a11y.as_str().into(),
         menu_refresh: menu.refresh_label.as_str().into(),
@@ -2483,27 +2481,26 @@ pub fn card_data(card: &CardModel, scale: f64, menu: &CardMenu) -> ui::CardData 
                 })
                 .collect(),
         ),
-    };
-    match &card.body {
-        CardBody::Meters(rows) => {
-            data.meters = model(rows.iter().map(|r| meter_data(r, scale)).collect());
-        }
-        CardBody::Balance(b) => {
-            data.is_balance = true;
-            data.amount = b.amount.as_str().into();
-            data.unit = b.unit.as_str().into();
-            data.forecast = b.forecast.as_str().into();
-            data.forecast_tone = match b.forecast_glyph {
-                Some(SeverityGlyph::Warning) => ui::Tone::Caution,
-                Some(SeverityGlyph::Critical) => ui::Tone::Critical,
-                _ => ui::Tone::Calm,
-            };
-            data.burn = b.spent.as_str().into();
-            data.until = b.until.as_deref().unwrap_or_default().into();
-            data.balance_a11y = b.a11y.as_str().into();
-        }
     }
-    data
+}
+
+/// A balance of a card: `forecast-tone` from the glyph (Warning → caution, Critical → critical,
+/// else calm), `burn` = `spent`, and its `name` only when the card is to show it (`named`).
+fn balance_data(b: &BalanceBodyModel, named: bool) -> ui::BalanceData {
+    ui::BalanceData {
+        name: if named { b.name.as_str() } else { "" }.into(),
+        amount: b.amount.as_str().into(),
+        unit: b.unit.as_str().into(),
+        forecast: b.forecast.as_str().into(),
+        forecast_tone: match b.forecast_glyph {
+            Some(SeverityGlyph::Warning) => ui::Tone::Caution,
+            Some(SeverityGlyph::Critical) => ui::Tone::Critical,
+            _ => ui::Tone::Calm,
+        },
+        burn: b.spent.as_str().into(),
+        until: b.until.as_deref().unwrap_or_default().into(),
+        a11y: b.a11y.as_str().into(),
+    }
 }
 
 /// Sets every flyout property from the model at the window's `scale`; `menus` holds one

@@ -12,9 +12,7 @@ use std::collections::BTreeMap;
 use jiff::tz::{self, TimeZone};
 use jiff::{SignedDuration, Timestamp, civil};
 use lastdrop_core::color::ColorRole;
-use lastdrop_core::flyout::{
-    CardBody, MessageKind, RightKind, SparkKind, Tone, build_flyout, spark_values,
-};
+use lastdrop_core::flyout::{MessageKind, RightKind, SparkKind, Tone, build_flyout, spark_values};
 use lastdrop_core::glyph::SeverityGlyph;
 use lastdrop_core::grammar::{English, LocaleFormat, TextContext, TimeStyle};
 use lastdrop_core::model::{
@@ -575,7 +573,7 @@ mod balance_units {
 
                 // The flyout shows the unit beside the amount and says them together.
                 let flyout = build_flyout(&eval, &h, false, &cx);
-                let CardBody::Balance(b) = &flyout.cards[0].body else {
+                let [b] = &flyout.cards[0].body.balances[..] else {
                     panic!("balance expected");
                 };
                 assert_eq!(b.amount, n.to_string(), "{what}");
@@ -657,7 +655,7 @@ mod last_credit {
             assert_eq!(row_sentence(a, service, &cx.text), said, "{what}");
 
             let flyout = build_flyout(&eval, &h, false, &cx);
-            let CardBody::Balance(b) = &flyout.cards[0].body else {
+            let [b] = &flyout.cards[0].body.balances[..] else {
                 panic!("balance expected");
             };
             assert_eq!(b.forecast, empty, "{what}");
@@ -673,6 +671,43 @@ mod last_credit {
             assert_eq!(m.until, None, "{what}");
             assert!(m.rate_line.is_some(), "{what}");
         }
+    }
+
+    /// A described service can have limits and balances (docs/guide/custom-services.md): the card
+    /// shows them all, and the balances say their names. Alone on its card, a balance does not.
+    #[test]
+    fn a_card_shows_limits_and_balances() {
+        let settings = settings_with(&[ProviderId::Meshy]);
+        let mut both = meshy(1240.0, now());
+        both.meters = vec![weekly(0.4, None)];
+        both.balances.push(Balance {
+            id: MeterId::new("prepaid"),
+            names: names("Pre", "prepaid credit", "Prepaid credit"),
+            order: 1,
+            ..credits(20.0)
+        });
+        let locale = LocaleFormat::of_language(Language::English, zone());
+        let cx = context(Language::English, &locale, &settings);
+        let body_of = |snapshot: Snapshot| {
+            let h = History::new();
+            let eval = eval_once(&[Svc::new(snapshot)], &settings, &h, now());
+            build_flyout(&eval, &h, false, &cx).cards.remove(0).body
+        };
+
+        let body = body_of(both);
+        assert_eq!(body.meters.len(), 1);
+        assert_eq!(body.meters[0].value, "40%");
+        let balances: Vec<_> = body
+            .balances
+            .iter()
+            .map(|b| (b.name.as_str(), b.amount.as_str()))
+            .collect();
+        assert_eq!(balances, [("Credits", "1,240"), ("Prepaid credit", "20")]);
+        assert!(body.names_balances());
+
+        let alone = body_of(meshy(1240.0, now()));
+        assert_eq!((alone.meters.len(), alone.balances.len()), (0, 1));
+        assert!(!alone.names_balances());
     }
 
     /// The last credit at 136 a day lasts 10.6 minutes, which the readout and the verdict count
@@ -719,7 +754,7 @@ mod last_credit {
             assert_eq!(row_sentence(a, service, &cx.text), said, "{what}");
 
             let flyout = build_flyout(&eval, &h, false, &cx);
-            let CardBody::Balance(b) = &flyout.cards[0].body else {
+            let [b] = &flyout.cards[0].body.balances[..] else {
                 panic!("balance expected");
             };
             assert_eq!(b.forecast, forecast, "{what}");
@@ -1325,9 +1360,7 @@ mod states {
             ]
         );
         let flyout = build_flyout(&eval, &History::new(), false, &cx);
-        let CardBody::Meters(rows) = &flyout.cards[0].body else {
-            panic!("meters expected");
-        };
+        let rows = &flyout.cards[0].body.meters;
         assert_eq!(rows[1].right.text, "Resets Mon 19 Oct");
         assert_eq!(rows[1].right.kind, RightKind::Reset);
         assert_eq!(
@@ -1396,9 +1429,7 @@ mod states {
         assert_eq!(g.fill_end, 40);
         assert_eq!(build_tray(&eval, &cx).icon, TrayIcon::ExhaustedTile);
         let flyout = build_flyout(&eval, &History::new(), false, &cx);
-        let CardBody::Meters(rows) = &flyout.cards[0].body else {
-            panic!("meters expected");
-        };
+        let rows = &flyout.cards[0].body.meters;
         assert_eq!(rows[0].value, "100%", "100% is allowed in the flyout");
         assert_eq!(rows[0].tone, Tone::Critical);
         assert_eq!(flyout.verdict.text, "Claude 5-hour is used up until 16:30");
@@ -1423,9 +1454,7 @@ mod states {
         assert_eq!(w.reset_in, None);
         assert_eq!(w.forecast, None);
         let flyout = build_flyout(&eval, &History::new(), false, &cx);
-        let CardBody::Meters(rows) = &flyout.cards[0].body else {
-            panic!("meters expected");
-        };
+        let rows = &flyout.cards[0].body.meters;
         assert_eq!(rows[0].right.text, "No reset time given");
         assert_eq!(rows[0].right.kind, RightKind::Plain);
     }
@@ -1941,9 +1970,7 @@ mod flyout {
         assert_eq!(claude.age, "Just now");
         assert_eq!(claude.a11y, "Claude, Max plan, updated 1 minute ago");
         assert_eq!(claude.message, None);
-        let CardBody::Meters(rows) = &claude.body else {
-            panic!("meters expected");
-        };
+        let rows = &claude.body.meters;
         assert_eq!(rows[0].value, "94%");
         assert_eq!(rows[0].right.kind, RightKind::Say);
         assert_eq!(rows[0].right.glyph, Some(SeverityGlyph::Critical));
@@ -1968,7 +1995,7 @@ mod flyout {
         );
 
         let meshy_card = &flyout.cards[2];
-        let CardBody::Balance(b) = &meshy_card.body else {
+        let [b] = &meshy_card.body.balances[..] else {
             panic!("balance expected");
         };
         assert_eq!(b.amount, "620");
@@ -2128,9 +2155,7 @@ mod flyout {
             flyout.verdict.text,
             "Claude: no reading for 47 min · 1 more"
         );
-        let CardBody::Meters(rows) = &flyout.cards[0].body else {
-            panic!("meters expected");
-        };
+        let rows = &flyout.cards[0].body.meters;
         assert!(rows[0].value_dim);
         assert_eq!(rows[0].tone, Tone::Stale);
         assert!(flyout.cards[0].spark.dim);
@@ -2399,9 +2424,7 @@ mod review {
             flyout.verdict.text,
             "Claude 5-hour is on course for 97% at the reset"
         );
-        let CardBody::Meters(rows) = &flyout.cards[0].body else {
-            panic!("meters expected");
-        };
+        let rows = &flyout.cards[0].body.meters;
         assert_eq!(rows[0].right.text, "Resets 16:30");
         assert_eq!(
             rows[0].line.as_deref(),
@@ -2516,9 +2539,7 @@ mod review {
             false,
             &build_cx(now(), &locale, &settings),
         );
-        let CardBody::Meters(rows) = &flyout.cards[0].body else {
-            panic!("meters expected");
-        };
+        let rows = &flyout.cards[0].body.meters;
         assert_eq!(rows[0].right.text, "Back 4:30 PM");
 
         // R§11: verdict first for a used-up meter without a reset time.
@@ -2705,9 +2726,7 @@ mod review {
             CardMeter::Balance(_) => panic!("window expected"),
         }
         let flyout = build_flyout(&eval, &History::new(), false, &cx);
-        let CardBody::Meters(rows) = &flyout.cards[0].body else {
-            panic!("meters expected");
-        };
+        let rows = &flyout.cards[0].body.meters;
         assert_eq!((rows[0].value.as_str(), rows[0].pct), ("–", None));
         assert_eq!(rows[0].right.text, "Ended by 12:41");
         assert_eq!(rows[0].tone, Tone::Stale);
