@@ -14,7 +14,7 @@ use jiff::{SignedDuration, Span, Timestamp};
 use crate::flyout::{SparkKind, daily_values};
 use crate::grammar::LocaleFormat;
 use crate::grammar::meters::localized;
-use crate::grammar::numbers::{amount, amount_with_unit, percent, share_pct};
+use crate::grammar::numbers::{amount, amount_with_unit, balance_amount, percent, share_pct};
 use crate::grammar::strings::{Msg, PluralMsg, Strings, capitalise, count, text};
 use crate::grammar::time::{day_month, hour_minute, weekday_abbrev, weekday_full};
 use crate::model::{MeterId, MeterKey, MeterNames, Unit, WindowLen};
@@ -605,6 +605,15 @@ fn with_unit(value: f64, meter: &ChartMeter, input: &HistoryInput<'_>) -> String
     }
 }
 
+/// The number at the top of a balance's axis: [`nice_max`] is whole from 1, so only an axis of
+/// less than one unit of a currency needs decimals (`0.50`).
+fn axis_top(top: f64, unit: Option<&Unit>, locale: &LocaleFormat) -> String {
+    match unit {
+        Some(unit) if top < 1.0 => balance_amount(top, unit, locale),
+        _ => amount(top, locale),
+    }
+}
+
 /// A full weekday and date for spoken text (`Friday 10 Oct`).
 pub(crate) fn spoken_date(t: Timestamp, locale: &LocaleFormat) -> String {
     format!("{} {}", weekday_full(t, locale), day_month(t, locale))
@@ -739,7 +748,7 @@ fn meter_chart(
             );
             MeterChart {
                 value: shown(meter, latest.value, input),
-                top: amount(top, input.locale),
+                top: axis_top(top, meter.unit.as_ref(), input.locale),
                 bars,
                 risers,
                 hover,

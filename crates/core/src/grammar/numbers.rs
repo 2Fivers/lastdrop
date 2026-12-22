@@ -64,10 +64,19 @@ pub fn amount(value: f64, locale: &LocaleFormat) -> String {
     out
 }
 
+/// A balance's amount, or its use per day, without its unit: credits whole ([`amount`]:
+/// `1,240`), a currency as money is written ([`money`]: `0.40`, `12.50`, `1,240`).
+pub fn balance_amount(value: f64, unit: &Unit, locale: &LocaleFormat) -> String {
+    match unit {
+        Unit::Credits => amount(value, locale),
+        Unit::Currency { .. } => money_number(value, locale),
+    }
+}
+
 /// The word of a balance's unit after an amount of `value`, in the plural form of the number
 /// [`amount`] shows for it, so the two always agree: 1 and 1.4 show `1 credit`, 1.5 `2 credits`,
 /// 0 `0 credits` (French `0 crédit`: CLDR counts 0 with the singular). A currency code has one
-/// form (`1 USD`).
+/// form (`1.00 USD`).
 pub fn unit_word(unit: &Unit, value: f64, strings: &dyn Strings) -> String {
     match unit {
         Unit::Credits => {
@@ -77,7 +86,7 @@ pub fn unit_word(unit: &Unit, value: f64, strings: &dyn Strings) -> String {
     }
 }
 
-/// An amount followed by its unit (`1,240 credits`, `1 credit`, `12 USD`), for the texts that
+/// An amount followed by its unit (`1,240 credits`, `1 credit`, `12.50 USD`), for the texts that
 /// show the two as one value.
 pub fn amount_with_unit(
     value: f64,
@@ -87,7 +96,7 @@ pub fn amount_with_unit(
 ) -> String {
     format!(
         "{} {}",
-        amount(value, locale),
+        balance_amount(value, unit, locale),
         unit_word(unit, value, strings)
     )
 }
@@ -139,25 +148,26 @@ pub fn token_count(n: u64, locale: &LocaleFormat, strings: &dyn Strings) -> Stri
 /// An amount of money (tokens-spec §3): two decimals below 100, whole and grouped from 100, the
 /// ISO 4217 code after it: `12.40 USD`, `1,240 USD`; sv-SE `12,40 USD`.
 pub fn money(value: f64, code: &str, locale: &LocaleFormat) -> String {
-    let value = if value.is_finite() {
-        value.max(0.0)
-    } else {
-        0.0
-    };
-    let cents = round_half_up(value * 100.0);
-    let number = if cents < 10_000.0 {
-        // `as` is exact: below 10,000.
-        let cents = cents as i64;
-        format!(
-            "{}{}{:02}",
-            cents / 100,
-            locale.decimal_separator,
-            cents % 100
-        )
-    } else {
-        amount(value, locale)
-    };
-    format!("{number} {code}")
+    // `max` takes the 0 for a NaN.
+    format!("{} {code}", money_number(value.max(0.0), locale))
+}
+
+/// The number of [`money`], with a minus when it is owed (`-3.20`); 0 when it is not finite.
+fn money_number(value: f64, locale: &LocaleFormat) -> String {
+    let value = if value.is_finite() { value } else { 0.0 };
+    let cents = round_half_up(value.abs() * 100.0);
+    if cents >= 10_000.0 {
+        return amount(value, locale);
+    }
+    // `as` is exact: below 10,000.
+    let cents = cents as i64;
+    let sign = if value < 0.0 && cents > 0 { "-" } else { "" };
+    format!(
+        "{sign}{}{}{:02}",
+        cents / 100,
+        locale.decimal_separator,
+        cents % 100
+    )
 }
 
 /// A balance duration in one unit, floored: hours below 2 days (≥ 1), days below 14, weeks
@@ -322,6 +332,33 @@ mod tests {
     }
 
     #[test]
+    fn a_balance_in_a_currency_shows_its_cents() {
+        let gb = LocaleFormat::en_gb(TimeZone::UTC);
+        let sv = LocaleFormat::sv_se(TimeZone::UTC);
+        let usd = Unit::Currency {
+            code: "USD".to_owned(),
+        };
+        for (value, english, swedish) in [
+            (0.4, "0.40", "0,40"),
+            (0.0, "0.00", "0,00"),
+            (12.5, "12.50", "12,50"),
+            (99.999, "100", "100"),
+            (1240.4, "1,240", "1\u{202F}240"),
+            (-3.2, "-3.20", "-3,20"),
+            (-0.001, "0.00", "0,00"),
+            (-1240.0, "-1,240", "-1\u{202F}240"),
+            (f64::NAN, "0.00", "0,00"),
+        ] {
+            assert_eq!(balance_amount(value, &usd, &gb), english, "{value}");
+            assert_eq!(balance_amount(value, &usd, &sv), swedish, "{value}");
+        }
+        let strings = crate::grammar::strings::Language::English.strings();
+        assert_eq!(amount_with_unit(0.4, &usd, &gb, strings), "0.40 USD");
+        // Credits stay whole.
+        assert_eq!(balance_amount(0.4, &Unit::Credits, &gb), "0");
+    }
+
+    #[test]
     fn a_balance_unit_agrees_with_its_amount_in_every_language() {
         use crate::grammar::strings::Language;
 
@@ -353,8 +390,8 @@ mod tests {
             let usd = Unit::Currency {
                 code: "USD".to_owned(),
             };
-            assert_eq!(amount_with_unit(1.0, &usd, &locale, s), "1 USD");
-            assert_eq!(amount_with_unit(2.0, &usd, &locale, s), "2 USD");
+            assert_eq!(amount_with_unit(150.0, &usd, &locale, s), "150 USD");
+            assert_eq!(amount_with_unit(200.0, &usd, &locale, s), "200 USD");
         }
         let gb = LocaleFormat::en_gb(TimeZone::UTC);
         assert_eq!(

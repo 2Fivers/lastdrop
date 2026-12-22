@@ -12,7 +12,7 @@ use jiff::Timestamp;
 
 use super::TextContext;
 use super::cells::{course_pct, pct, resets_at, t_out};
-use super::numbers::{amount, balance_left, percent, unit_word};
+use super::numbers::{balance_amount, balance_left, percent, unit_word};
 use super::strings::{Msg, Strings, text};
 use super::time::{
     CountdownForm, card_time, countdown, long_duration, shown_age, spoken_duration, spoken_point,
@@ -68,7 +68,7 @@ pub(crate) fn balance_sentence(
     let AssessedMeter::Balance(b) = &a.meter else {
         return String::new();
     };
-    let amount = amount(b.amount, cx.locale);
+    let amount = balance_amount(b.amount, &b.unit, cx.locale);
     let unit = unit_word(&b.unit, b.amount, cx.strings);
     let duration = balance_left(&b.stats, cx.now).map(|d| spoken_duration(d, cx.strings));
     match duration {

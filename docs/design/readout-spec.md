@@ -418,7 +418,9 @@ balance has no duration (§11: `Meshy: 0 credits left.`).
 - Locale percent pattern (`LOCALE_IPOSITIVEPERCENT`): en `42%`; sv-SE `42 %` with U+202F NARROW NO-BREAK SPACE.
 - Digits are tabular. Segoe UI Variable's default figures are tabular (verified: `0000000000` and `1111111111`
   have the same advance); if a renderer substitutes proportional figures, enable OpenType `tnum`.
-- Credit amounts use the locale's digit grouping (`1,240`; sv-SE `1 240` with U+202F).
+- Credit amounts use the locale's digit grouping (`1,240`; sv-SE `1 240` with U+202F) and are whole.
+- Amounts of money (a balance in a currency, and its use per day) have two decimals below 100 and none from 100
+  (`0.40 USD`, `12.50 USD`, `1,240 USD`; sv-SE `0,40 USD`), as in tokens-spec §3.
 
 ### 5.7 Row text by state
 

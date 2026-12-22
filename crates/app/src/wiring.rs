@@ -1848,8 +1848,13 @@ fn on_card_action(app: &App, index: i32) {
                     command.cwd.as_deref(),
                 ) {
                     log::warn!("cannot open the sign-in console: {e}");
+                } else if let Some(source) = app.state.borrow_mut().sources.get_mut(&card.source) {
+                    // Read again soon when nothing else tells that the user signed in
+                    // (Antigravity).
+                    source.refresh.sign_in_opened = Some(Timestamp::now());
                 }
                 hide_flyout(app, false);
+                replan(app);
             }
         }
         None => {}

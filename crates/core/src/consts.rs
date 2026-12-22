@@ -171,6 +171,14 @@ pub const CARD_FORECAST_MAX_PCT: u8 = 99;
 /// `Retry-After` always wins when it is longer.
 pub const BACKOFF_INITIAL: Duration = Duration::from_secs(5 * 60);
 
+/// After `Open sign-in…`, how soon a source whose sign-in Lastdrop cannot watch is read again
+/// (**not from the spec**): time to sign in in the browser.
+pub const SIGN_IN_RETRY_AFTER: Duration = Duration::from_secs(2 * 60);
+
+/// How long after `Open sign-in…` such a source is still read again by itself (**not from the
+/// spec**). After that it waits for `Refresh now`.
+pub const SIGN_IN_RETRY_FOR: Duration = Duration::from_secs(60 * 60);
+
 /// Longest back-off between attempts (**not from the spec**).
 pub const BACKOFF_MAX: Duration = Duration::from_secs(60 * 60);
 

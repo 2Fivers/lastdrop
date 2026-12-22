@@ -18,7 +18,7 @@ use crate::grammar::a11y::{row_sentence, runout_point};
 use crate::grammar::cells::{course_pct, pct, resets_at, t_out};
 use crate::grammar::meters::localized;
 use crate::grammar::numbers::{
-    amount, amount_with_unit, balance_forecast_long, balance_left, percent, unit_word,
+    amount_with_unit, balance_amount, balance_forecast_long, balance_left, percent, unit_word,
 };
 use crate::grammar::strings::{Msg, capitalise, text};
 use crate::grammar::time::{
@@ -996,10 +996,10 @@ fn balance_body(a: &Assessment, service: &ServiceEval, cx: &TextContext<'_>) -> 
         };
     };
     let stats = &b.stats;
-    let amount_text = amount(b.amount, cx.locale);
+    let amount_text = balance_amount(b.amount, &b.unit, cx.locale);
     let unit = unit_word(&b.unit, b.amount, s);
     let pct_text = percent(b.pct, cx.locale);
-    let burn = amount(stats.burn_per_day, cx.locale);
+    let burn = balance_amount(stats.burn_per_day, &b.unit, cx.locale);
     let forecast = if stats.exhausted {
         s.template(Msg::Empty).to_owned()
     } else {
