@@ -7,17 +7,19 @@
 //! None of these calls sends a message to another process, so a hung Explorer cannot block the
 //! readout thread here.
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, RECT};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, IsWindowVisible, IsZoomed, WS_CAPTION, WS_THICKFRAME,
+    EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClassNameW,
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
+    WS_CAPTION, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_THICKFRAME,
 };
-use windows::core::w;
+use windows::core::{BOOL, w};
 
 use super::TaskbarTarget;
 use crate::geom::Rect;
@@ -186,12 +188,7 @@ fn is_shell_window(class: &str) -> bool {
 /// over it), so neither does the readout. Full-screen browsers, players and games drop the frame.
 pub(super) fn covers_as_full_screen(window: Rect, monitor: Rect, zoomed: bool, style: u32) -> bool {
     let framed = style & WS_CAPTION.0 == WS_CAPTION.0 || style & WS_THICKFRAME.0 != 0;
-    !zoomed
-        && !framed
-        && window.left <= monitor.left
-        && window.top <= monitor.top
-        && window.right >= monitor.right
-        && window.bottom >= monitor.bottom
+    !zoomed && !framed && contains(window, monitor)
 }
 
 /// A full-screen window is in the foreground on `monitor` ([`covers_as_full_screen`]) and is not
@@ -214,6 +211,94 @@ pub(super) fn fullscreen_app_on(monitor_handle: HMONITOR, monitor: Rect) -> bool
     // The style bits are the low 32 bits of the value.
     let style = style as u32;
     window_rect(fg).is_some_and(|r| covers_as_full_screen(r, monitor, zoomed, style))
+}
+
+/// The extended style bits of a window (0 for a stale handle).
+fn ex_style(hwnd: HWND) -> u32 {
+    // SAFETY: a plain query. The style bits are the low 32 bits of the value.
+    unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 }
+}
+
+/// Whether the window is in the topmost band. The shell takes the taskbar out of it while a
+/// full-screen app has its monitor, and puts it back afterwards.
+pub(super) fn is_topmost(hwnd: HWND) -> bool {
+    ex_style(hwnd) & WS_EX_TOPMOST.0 != 0
+}
+
+/// The shell itself gave the taskbar's place to a full-screen app: the taskbar is no longer
+/// topmost, and a window above it covers it.
+///
+/// This is Windows' own verdict, so it also holds where [`fullscreen_app_on`] cannot tell: the
+/// foreground is on another monitor, a small window is in front of the game, or the game is a
+/// maximized window without a frame. The window above is looked for as well because a taskbar that
+/// is never topmost (another shell) must not hide the readout for good.
+fn gave_way(taskbar: HWND, taskbar_rect: Rect) -> bool {
+    !is_topmost(taskbar) && covered(taskbar, taskbar_rect)
+}
+
+/// What [`covered`] looks for while it walks the windows.
+struct Above {
+    taskbar: HWND,
+    rect: Rect,
+    found: bool,
+}
+
+/// Whether a visible window above `taskbar` in the z-order covers `rect`.
+fn covered(taskbar: HWND, rect: Rect) -> bool {
+    /// One top-level window, from the top down; `FALSE` ends the walk.
+    unsafe extern "system" fn next(window: HWND, above: LPARAM) -> BOOL {
+        // SAFETY: the pointer `covered` passed, valid for its `EnumWindows` call and used by
+        // nothing else meanwhile.
+        let above = unsafe { &mut *(above.0 as *mut Above) };
+        if window == above.taskbar {
+            return false.into();
+        }
+        above.found = covers_visibly(window, above.rect);
+        (!above.found).into()
+    }
+    let mut above = Above {
+        taskbar,
+        rect,
+        found: false,
+    };
+    // SAFETY: the callback runs only during this call, with a pointer to a local that outlives it.
+    // Ending the walk early is reported as an error, which means nothing here.
+    let _ = unsafe { EnumWindows(Some(next), LPARAM(&raw mut above as isize)) };
+    above.found
+}
+
+/// Whether `window` is on the screen and covers `rect`. Click-through overlays do not count.
+fn covers_visibly(window: HWND, rect: Rect) -> bool {
+    // SAFETY: plain queries on a window handle (a stale one only gives false).
+    let on_screen = unsafe { IsWindowVisible(window).as_bool() && !IsIconic(window).as_bool() };
+    on_screen
+        && window_rect(window).is_some_and(|w| contains(w, rect))
+        && ex_style(window) & WS_EX_TRANSPARENT.0 == 0
+        && !is_cloaked(window)
+}
+
+/// Whether `outer` covers all of `inner`.
+fn contains(outer: Rect, inner: Rect) -> bool {
+    outer.left <= inner.left
+        && outer.top <= inner.top
+        && outer.right >= inner.right
+        && outer.bottom >= inner.bottom
+}
+
+/// Whether DWM keeps the window off the screen though it counts as visible (a suspended store
+/// app, a window on another virtual desktop).
+fn is_cloaked(window: HWND) -> bool {
+    let mut cloaked = 0u32;
+    // SAFETY: `cloaked` is a valid out pointer of the stated size.
+    let read = unsafe {
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_CLOAKED,
+            (&raw mut cloaked).cast(),
+            u32::try_from(size_of::<u32>()).unwrap_or(4),
+        )
+    };
+    read.is_ok() && cloaked != 0
 }
 
 /// The notification area (`TrayNotifyWnd`) and, on Windows 10, the overflow chevron (a visible
@@ -258,7 +343,8 @@ pub(super) fn gather(
         edge,
         alignment,
         auto_hide: auto_hidden(taskbar_rect, monitor, work_area, edge),
-        fullscreen_app: fullscreen_app_on(monitor_handle, monitor),
+        fullscreen_app: fullscreen_app_on(monitor_handle, monitor)
+            || gave_way(taskbar, taskbar_rect),
         app_buttons,
         secondary,
     })
@@ -266,6 +352,12 @@ pub(super) fn gather(
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HWND_TOP, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_POPUP,
+    };
+
     use super::*;
 
     fn r(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
@@ -320,7 +412,7 @@ mod tests {
 
     #[test]
     fn maximized_or_framed_windows_are_not_full_screen_apps() {
-        use windows::Win32::UI::WindowsAndMessaging::{WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE};
+        use windows::Win32::UI::WindowsAndMessaging::{WS_OVERLAPPEDWINDOW, WS_VISIBLE};
         let m = r(0, 0, 1920, 1080);
         // Auto-hide taskbar: a maximized framed window spans the monitor plus its borders.
         let maximized = r(-8, -8, 1928, 1088);
@@ -332,8 +424,72 @@ mod tests {
         assert!(covers_as_full_screen(m, m, false, popup));
         // A frameless window that does not cover the monitor.
         assert!(!covers_as_full_screen(r(0, 0, 1920, 1032), m, false, popup));
-        // Maximized without a frame (a kiosk-like app) is not full screen either.
+        // Maximized without a frame: with an auto-hide taskbar that is not full screen; otherwise
+        // the shell decides (`gave_way`).
         assert!(!covers_as_full_screen(m, m, true, popup));
+    }
+
+    /// A window of the test's own at `rect`, with `ex` extended style bits, without activation.
+    fn test_window(rect: Rect, ex: WINDOW_EX_STYLE) -> HWND {
+        // SAFETY: a system class; no parent, menu or create parameter.
+        unsafe {
+            CreateWindowExW(
+                ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("Static"),
+                w!("Lastdrop test"),
+                WS_POPUP,
+                rect.left,
+                rect.top,
+                rect.width(),
+                rect.height(),
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("a window")
+    }
+
+    #[test]
+    fn a_taskbar_gives_way_only_to_a_window_that_covers_it() {
+        // Stand-ins far outside the screen: a "taskbar" 1000 × 48, and an app over it.
+        let bar_rect = r(-30_000, -30_000, -29_000, -29_952);
+        let app_rect = r(-30_000, -31_000, -29_000, -29_952);
+        let show = |hwnd: HWND, above: HWND| {
+            // SAFETY: the test's own windows; shown without activation.
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    Some(above),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                )
+            }
+            .expect("shown");
+        };
+        let bar = test_window(bar_rect, WINDOW_EX_STYLE(0));
+        let app = test_window(app_rect, WINDOW_EX_STYLE(0));
+        let overlay = test_window(app_rect, WS_EX_TRANSPARENT);
+        show(bar, HWND_TOP);
+        assert!(!gave_way(bar, bar_rect), "nothing above it");
+        show(overlay, HWND_TOP);
+        assert!(!gave_way(bar, bar_rect), "a click-through overlay");
+        show(app, HWND_TOP);
+        assert!(gave_way(bar, bar_rect), "a full-screen app");
+        // SAFETY: the test's own window.
+        let _ = unsafe { ShowWindow(app, SW_HIDE) };
+        assert!(!gave_way(bar, bar_rect), "the app is hidden");
+        show(app, HWND_TOP);
+        show(bar, HWND_TOP);
+        assert!(!gave_way(bar, bar_rect), "the app is below it");
+        for hwnd in [bar, app, overlay] {
+            // SAFETY: as above.
+            unsafe { DestroyWindow(hwnd) }.expect("destroyed");
+        }
     }
 
     #[test]
