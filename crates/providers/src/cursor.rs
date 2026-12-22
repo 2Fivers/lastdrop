@@ -32,9 +32,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::account::AccountSource;
+use crate::api::{self, number_in};
 use crate::claude::json::instant_of;
 use crate::error::FetchError;
-use crate::io::{HeaderValue, HttpRequest, HttpResponse, Method, TerminalCommand};
+use crate::io::{HeaderValue, HttpRequest, HttpResponse, TerminalCommand};
 use crate::lenient::{jwt_payload, wipe};
 use crate::sqlite::Db;
 use crate::{FetchContext, Provider};
@@ -121,24 +122,8 @@ impl Provider for CursorProvider {
         };
         let result = read_token(ctx, state_db)
             .and_then(|token| session(&token, ctx.clock.now()))
-            .and_then(|cookie| {
-                let timeout = TIMEOUT.min(ctx.remaining());
-                if timeout.is_zero() {
-                    return Err(FetchError::Transient {
-                        from: SOURCE,
-                        detail: "timed out".to_owned(),
-                        retry_after: None,
-                    });
-                }
-                let response = ctx.http.request(&request(&cookie, timeout));
-                drop(cookie);
-                response
-                    .map_err(|e| FetchError::from_http(SOURCE, &e))
-                    .and_then(|r| {
-                        log::debug!("cursor: usage-summary HTTP {}", r.status);
-                        interpret(&r, ctx.clock.now())
-                    })
-            });
+            .and_then(|cookie| api::send(ctx, SOURCE, TIMEOUT, move |t| request(&cookie, t)))
+            .and_then(|r| interpret(&r, ctx.clock.now()));
         match result {
             Ok(usage) => Ok(to_snapshot(&usage, account.clone(), ctx.clock.now())),
             Err(e) => {
@@ -312,62 +297,18 @@ pub fn session(token: &SecretString, now: Timestamp) -> Result<SecretString, Fet
 
 /// `GET USAGE_URL` with the session cookie (a secret header).
 pub fn request(session: &SecretString, timeout: Duration) -> HttpRequest {
-    HttpRequest {
-        method: Method::Get,
-        url: USAGE_URL.to_owned(),
-        headers: vec![
-            (
-                "Cookie".to_owned(),
-                HeaderValue::Secret(SecretString::new(format!(
-                    "WorkosCursorSessionToken={}",
-                    session.expose()
-                ))),
-            ),
-            (
-                "Accept".to_owned(),
-                HeaderValue::Plain("application/json".to_owned()),
-            ),
-            (
-                "User-Agent".to_owned(),
-                HeaderValue::Plain("Mozilla/5.0".to_owned()),
-            ),
-        ],
-        body: None,
-        timeout,
-    }
+    let cookie = SecretString::new(format!("WorkosCursorSessionToken={}", session.expose()));
+    let mut request = api::get(USAGE_URL, "Cookie", cookie, timeout);
+    request.headers.push((
+        "User-Agent".to_owned(),
+        HeaderValue::Plain("Mozilla/5.0".to_owned()),
+    ));
+    request
 }
 
-/// 200 → [`parse_summary`]; 401 → Auth (the session is no longer valid); 403/429 →
-/// RateLimited (ARCHITECTURE "back off on 429/403"); 5xx → Transient; anything else → Parse.
+/// [`api::body`] → [`parse_summary`].
 pub fn interpret(response: &HttpResponse, now: Timestamp) -> Result<CursorUsage, FetchError> {
-    match response.status {
-        200..=299 => parse_summary(&response.body),
-        401 => Err(FetchError::Auth { from: SOURCE }),
-        403 | 429 => Err(FetchError::RateLimited {
-            from: SOURCE,
-            retry_after: response.retry_after(now),
-        }),
-        500..=599 => Err(FetchError::Transient {
-            from: SOURCE,
-            detail: format!("HTTP {}", response.status),
-            retry_after: response.retry_after(now),
-        }),
-        status => Err(FetchError::Parse {
-            from: SOURCE,
-            detail: format!("HTTP {status}"),
-        }),
-    }
-}
-
-fn parse_error(detail: &str) -> FetchError {
-    FetchError::Parse {
-        from: SOURCE,
-        detail: detail.to_owned(),
-    }
-}
-
-fn number(object: &Map<String, Value>, key: &str) -> Option<f64> {
-    object.get(key)?.as_f64().filter(|n| n.is_finite())
+    parse_summary(api::body(response, SOURCE, now)?)
 }
 
 /// used / limit of an amount object, when it is enabled (or does not say) and has a limit.
@@ -376,8 +317,8 @@ fn share(object: Option<&Map<String, Value>>) -> Option<f64> {
     if object.get("enabled").and_then(Value::as_bool) == Some(false) {
         return None;
     }
-    let limit = number(object, "limit").filter(|l| *l > 0.0)?;
-    Some((number(object, "used")?.max(0.0)) / limit)
+    let limit = number_in(object, "limit").filter(|l| *l > 0.0)?;
+    Some((number_in(object, "used")?.max(0.0)) / limit)
 }
 
 /// The plan badge of a `membershipType`; `None` for one Lastdrop does not know.
@@ -397,10 +338,7 @@ fn plan_name(membership: &str) -> Option<String> {
 /// The usage of an answer. Tolerant of unknown and missing fields; a pool without a usable share
 /// is left out (never 0). Errors when the body is not a JSON object or reports no pool.
 pub fn parse_summary(body: &[u8]) -> Result<CursorUsage, FetchError> {
-    let value: Value = serde_json::from_slice(body).map_err(|_| parse_error("body is not JSON"))?;
-    let top = value
-        .as_object()
-        .ok_or_else(|| parse_error("body is not a JSON object"))?;
+    let top = api::object(body, SOURCE)?;
     let individual = top.get("individualUsage").and_then(Value::as_object);
     let part = |key: &str| {
         individual
@@ -409,7 +347,7 @@ pub fn parse_summary(body: &[u8]) -> Result<CursorUsage, FetchError> {
     };
     let plan = part("plan").filter(|p| p.get("enabled").and_then(Value::as_bool) != Some(false));
     let percent = |key: &str| {
-        plan.and_then(|p| number(p, key))
+        plan.and_then(|p| number_in(p, key))
             .map(|p| (p / 100.0).max(0.0))
     };
     let mut pools = Vec::new();
@@ -439,7 +377,7 @@ pub fn parse_summary(body: &[u8]) -> Result<CursorUsage, FetchError> {
         });
     }
     if pools.is_empty() {
-        return Err(parse_error("no usage pool in the answer"));
+        return Err(FetchError::parse(SOURCE, "no usage pool in the answer"));
     }
     Ok(CursorUsage {
         plan: top

@@ -27,10 +27,11 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::account::AccountSource;
+use crate::api;
 use crate::claude::json::instant_of;
 use crate::error::FetchError;
 use crate::fingerprint::file_fingerprint;
-use crate::io::{HeaderValue, HttpRequest, HttpResponse, Method};
+use crate::io::{HttpRequest, HttpResponse};
 use crate::lenient::{Object, Text, non_empty, take_secret, wipe};
 use crate::{FetchContext, Provider};
 
@@ -122,22 +123,8 @@ impl Provider for OpenCodeGoProvider {
             log::info!("opencode_go: no Go API key (none stored, none in OpenCode's auth.json)");
             return Err(FetchError::Auth { from: SOURCE });
         };
-        let timeout = TIMEOUT.min(ctx.remaining());
-        if timeout.is_zero() {
-            return Err(FetchError::Transient {
-                from: SOURCE,
-                detail: "timed out".to_owned(),
-                retry_after: None,
-            });
-        }
-        let response = ctx.http.request(&request(&key, timeout));
-        drop(key);
-        let result = response
-            .map_err(|e| FetchError::from_http(SOURCE, &e))
-            .and_then(|r| {
-                log::debug!("opencode_go: usage HTTP {}", r.status);
-                interpret(&r, ctx.clock.now())
-            });
+        let result = api::send(ctx, SOURCE, TIMEOUT, move |t| request(&key, t))
+            .and_then(|r| interpret(&r, ctx.clock.now()));
         match result {
             Ok(windows) => Ok(to_snapshot(&windows, account.clone(), ctx.clock.now())),
             Err(e) => {
@@ -203,50 +190,19 @@ fn key_of_opencode(ctx: &FetchContext<'_>, auth_file: &Path) -> Option<SecretStr
 
 /// `GET USAGE_URL` with `Authorization: Bearer <key>` (a secret header).
 pub fn request(key: &SecretString, timeout: Duration) -> HttpRequest {
-    HttpRequest {
-        method: Method::Get,
-        url: USAGE_URL.to_owned(),
-        headers: vec![
-            (
-                "Authorization".to_owned(),
-                HeaderValue::Secret(SecretString::new(format!("Bearer {}", key.expose()))),
-            ),
-            (
-                "Accept".to_owned(),
-                HeaderValue::Plain("application/json".to_owned()),
-            ),
-        ],
-        body: None,
-        timeout,
-    }
+    let bearer = SecretString::new(format!("Bearer {}", key.expose()));
+    api::get(USAGE_URL, "Authorization", bearer, timeout)
 }
 
-/// 200 → [`parse_usage`]; 401 → Auth (the key is wrong or revoked); 403 with an
-/// `EntitlementError` → Unavailable (no Go subscription), other 403 and 429 → RateLimited; 5xx →
-/// Transient; anything else → Parse.
+/// 403 with an `EntitlementError` → Unavailable (no Go subscription); otherwise [`api::body`] →
+/// [`parse_usage`].
 pub fn interpret(response: &HttpResponse, now: Timestamp) -> Result<Vec<Window>, FetchError> {
-    match response.status {
-        200..=299 => parse_usage(&response.body),
-        401 => Err(FetchError::Auth { from: SOURCE }),
-        403 if error_type(&response.body).as_deref() == Some("EntitlementError") => {
-            Err(FetchError::Unavailable {
-                detail: "no OpenCode Go subscription on this key".to_owned(),
-            })
-        }
-        403 | 429 => Err(FetchError::RateLimited {
-            from: SOURCE,
-            retry_after: response.retry_after(now),
-        }),
-        500..=599 => Err(FetchError::Transient {
-            from: SOURCE,
-            detail: format!("HTTP {}", response.status),
-            retry_after: response.retry_after(now),
-        }),
-        status => Err(FetchError::Parse {
-            from: SOURCE,
-            detail: format!("HTTP {status}"),
-        }),
+    if response.status == 403 && error_type(&response.body).as_deref() == Some("EntitlementError") {
+        return Err(FetchError::Unavailable {
+            detail: "no OpenCode Go subscription on this key".to_owned(),
+        });
     }
+    parse_usage(api::body(response, SOURCE, now)?)
 }
 
 /// `error.type` of an error body.
@@ -255,22 +211,12 @@ fn error_type(body: &[u8]) -> Option<String> {
     value.get("error")?.get("type")?.as_str().map(str::to_owned)
 }
 
-fn parse_error(detail: &str) -> FetchError {
-    FetchError::Parse {
-        from: SOURCE,
-        detail: detail.to_owned(),
-    }
-}
-
 /// The windows of an answer, in meter order. Tolerant of unknown and missing fields; a window
 /// without a usable percent is left out (never 0). Errors when the body is not JSON or has no
 /// window at all.
 pub fn parse_usage(body: &[u8]) -> Result<Vec<Window>, FetchError> {
-    let value: Value = serde_json::from_slice(body).map_err(|_| parse_error("body is not JSON"))?;
-    let top = value
-        .as_object()
-        .ok_or_else(|| parse_error("body is not a JSON object"))?;
-    let usage: &Map<String, Value> = top.get("usage").and_then(Value::as_object).unwrap_or(top);
+    let top = api::object(body, SOURCE)?;
+    let usage: &Map<String, Value> = top.get("usage").and_then(Value::as_object).unwrap_or(&top);
     let windows: Vec<Window> = WINDOWS
         .iter()
         .filter_map(|(key, id)| {
@@ -290,7 +236,7 @@ pub fn parse_usage(body: &[u8]) -> Result<Vec<Window>, FetchError> {
         })
         .collect();
     if windows.is_empty() {
-        return Err(parse_error("no usage window in the answer"));
+        return Err(FetchError::parse(SOURCE, "no usage window in the answer"));
     }
     Ok(windows)
 }

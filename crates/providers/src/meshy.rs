@@ -20,8 +20,9 @@ use lastdrop_core::model::{
 use lastdrop_core::secret::SecretString;
 
 use crate::account::AccountSource;
+use crate::api;
 use crate::error::FetchError;
-use crate::io::{HeaderValue, HttpRequest, HttpResponse, Method};
+use crate::io::{HttpRequest, HttpResponse};
 use crate::{FetchContext, Provider};
 
 /// The documented balance endpoint (GET).
@@ -71,37 +72,9 @@ impl Provider for MeshyProvider {
                 detail: "not a Meshy account".to_owned(),
             });
         };
-        let key = match ctx.secrets.get(credential) {
-            Ok(Some(key)) if !key.is_empty() => key,
-            Ok(_) => {
-                log::info!("meshy: no API key stored");
-                return Err(FetchError::Auth { from: SOURCE });
-            }
-            Err(e) => {
-                log::warn!("meshy: {e}");
-                return Err(FetchError::Transient {
-                    from: SOURCE,
-                    detail: "credential store failed".to_owned(),
-                    retry_after: None,
-                });
-            }
-        };
-        let timeout = TIMEOUT.min(ctx.remaining());
-        if timeout.is_zero() {
-            return Err(FetchError::Transient {
-                from: SOURCE,
-                detail: "timed out".to_owned(),
-                retry_after: None,
-            });
-        }
-        let response = ctx.http.request(&request(&key, timeout));
-        drop(key);
-        let result = response
-            .map_err(|e| FetchError::from_http(SOURCE, &e))
-            .and_then(|r| {
-                log::debug!("meshy: balance HTTP {}", r.status);
-                interpret(&r, ctx.clock.now())
-            });
+        let key = api::stored_key(ctx, credential, SOURCE)?;
+        let result = api::send(ctx, SOURCE, TIMEOUT, move |t| request(&key, t))
+            .and_then(|r| interpret(&r, ctx.clock.now()));
         match result {
             Ok(amount) => {
                 let account = AccountRef {
@@ -125,64 +98,23 @@ impl Provider for MeshyProvider {
 /// `GET BALANCE_URL` with `Authorization: Bearer <key>` (a secret header).
 pub fn request(key: &SecretString, timeout: Duration) -> HttpRequest {
     let bearer = SecretString::new(format!("Bearer {}", key.expose()));
-    HttpRequest {
-        method: Method::Get,
-        url: BALANCE_URL.to_owned(),
-        headers: vec![
-            ("Authorization".to_owned(), HeaderValue::Secret(bearer)),
-            (
-                "Accept".to_owned(),
-                HeaderValue::Plain("application/json".to_owned()),
-            ),
-        ],
-        body: None,
-        timeout,
-    }
+    api::get(BALANCE_URL, "Authorization", bearer, timeout)
 }
 
-/// 200 → [`parse_balance`]; 401 → Auth; 429/403 → RateLimited; 5xx → Transient.
-///
-/// Any other status (a redirect, which is never followed, or another 4xx) means the endpoint no
-/// longer answers as documented: [`FetchError::Parse`], so the scheduler keeps its normal
-/// interval instead of retrying hard. `Retry-After` is read relative to `now`.
+/// [`api::body`] → [`parse_balance`].
 pub fn interpret(response: &HttpResponse, now: Timestamp) -> Result<f64, FetchError> {
-    match response.status {
-        200..=299 => parse_balance(&response.body),
-        401 => Err(FetchError::Auth { from: SOURCE }),
-        403 | 429 => Err(FetchError::RateLimited {
-            from: SOURCE,
-            retry_after: response.retry_after(now),
-        }),
-        500..=599 => Err(FetchError::Transient {
-            from: SOURCE,
-            detail: format!("HTTP {}", response.status),
-            retry_after: response.retry_after(now),
-        }),
-        status => Err(FetchError::Parse {
-            from: SOURCE,
-            detail: format!("HTTP {status}"),
-        }),
-    }
+    parse_balance(api::body(response, SOURCE, now)?)
 }
 
 /// The `balance` field of the JSON body (credits); tolerant of unknown fields, an error when
 /// missing (never 0).
 pub fn parse_balance(body: &[u8]) -> Result<f64, FetchError> {
-    let parse_error = |detail: &str| FetchError::Parse {
-        from: SOURCE,
-        detail: detail.to_owned(),
-    };
-    let value: serde_json::Value =
-        serde_json::from_slice(body).map_err(|_| parse_error("body is not JSON"))?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| parse_error("body is not a JSON object"))?;
+    let object = api::object(body, SOURCE)?;
     match object.get("balance") {
-        None | Some(serde_json::Value::Null) => Err(parse_error("missing balance")),
-        Some(balance) => balance
-            .as_f64()
-            .filter(|b| b.is_finite())
-            .ok_or_else(|| parse_error("balance is not a number")),
+        None | Some(serde_json::Value::Null) => Err(FetchError::parse(SOURCE, "missing balance")),
+        Some(balance) => {
+            api::number(balance).ok_or_else(|| FetchError::parse(SOURCE, "balance is not a number"))
+        }
     }
 }
 

@@ -31,10 +31,12 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::account::AccountSource;
+use crate::api::{self, number_in};
+use crate::claude::file_error;
 use crate::claude::json::instant_of;
 use crate::error::FetchError;
 use crate::fingerprint::file_fingerprint;
-use crate::io::{HeaderValue, HttpRequest, HttpResponse, Method, TerminalCommand};
+use crate::io::{HeaderValue, HttpRequest, HttpResponse, TerminalCommand};
 use crate::lenient::{Object, Text, non_empty, take_secret, wipe};
 use crate::{FetchContext, Provider};
 
@@ -129,24 +131,9 @@ impl Provider for GrokProvider {
                 detail: "not a Grok account".to_owned(),
             });
         };
-        let result = read_sign_in(ctx, auth_file).and_then(|sign_in| {
-            let timeout = TIMEOUT.min(ctx.remaining());
-            if timeout.is_zero() {
-                return Err(FetchError::Transient {
-                    from: SOURCE,
-                    detail: "timed out".to_owned(),
-                    retry_after: None,
-                });
-            }
-            let response = ctx.http.request(&request(&sign_in, timeout));
-            drop(sign_in);
-            response
-                .map_err(|e| FetchError::from_http(SOURCE, &e))
-                .and_then(|r| {
-                    log::debug!("grok: billing HTTP {}", r.status);
-                    interpret(&r, ctx.clock.now())
-                })
-        });
+        let result = read_sign_in(ctx, auth_file)
+            .and_then(|sign_in| api::send(ctx, SOURCE, TIMEOUT, move |t| request(&sign_in, t)))
+            .and_then(|r| interpret(&r, ctx.clock.now()));
         match result {
             Ok(usage) => Ok(to_snapshot(&usage, account.clone(), ctx.clock.now())),
             Err(e) => {
@@ -216,6 +203,7 @@ pub struct SignIn {
 
 /// Reads the sign-in from `auth_file` (read-only; the bytes are overwritten once parsed):
 /// - no file, or no subscription sign-in in it (only an API key) → [`FetchError::Auth`];
+/// - a file that cannot be read now (the CLI is writing it) → [`FetchError::Transient`];
 /// - not JSON of the expected shape → [`FetchError::Parse`];
 /// - the latest sign-in expires within [`EXPIRY_MARGIN`] → [`FetchError::Auth`].
 pub fn read_sign_in(ctx: &FetchContext<'_>, auth_file: &Path) -> Result<SignIn, FetchError> {
@@ -225,11 +213,7 @@ pub fn read_sign_in(ctx: &FetchContext<'_>, auth_file: &Path) -> Result<SignIn, 
             log::info!("grok: not signed in (no {AUTH_FILE})");
             return Err(FetchError::Auth { from: SOURCE });
         }
-        Err(_) => {
-            return Err(FetchError::Unavailable {
-                detail: format!("cannot read the Grok CLI's {AUTH_FILE}"),
-            });
-        }
+        Err(e) => return Err(file_error(SOURCE, &e, "the Grok CLI's auth.json")),
     };
     let parsed =
         serde_json::from_slice::<std::collections::BTreeMap<String, Object<Entry>>>(&bytes);
@@ -291,88 +275,36 @@ fn choose(
 /// `GET BILLING_URL` with the Grok CLI's headers: `Authorization: Bearer <token>` and `x-userid`
 /// (secret headers), `X-XAI-Token-Auth: xai-grok-cli`.
 pub fn request(sign_in: &SignIn, timeout: Duration) -> HttpRequest {
-    let mut headers = vec![
-        (
-            "Authorization".to_owned(),
-            HeaderValue::Secret(SecretString::new(format!(
-                "Bearer {}",
-                sign_in.token.expose()
-            ))),
-        ),
-        (
-            "X-XAI-Token-Auth".to_owned(),
-            HeaderValue::Plain(TOKEN_AUTH.to_owned()),
-        ),
-        (
-            "Accept".to_owned(),
-            HeaderValue::Plain("application/json".to_owned()),
-        ),
-    ];
+    let bearer = SecretString::new(format!("Bearer {}", sign_in.token.expose()));
+    let mut request = api::get(BILLING_URL, "Authorization", bearer, timeout);
+    request.headers.push((
+        "X-XAI-Token-Auth".to_owned(),
+        HeaderValue::Plain(TOKEN_AUTH.to_owned()),
+    ));
     if let Some(user) = &sign_in.user_id {
-        headers.push(("x-userid".to_owned(), HeaderValue::Secret(user.clone())));
+        request
+            .headers
+            .push(("x-userid".to_owned(), HeaderValue::Secret(user.clone())));
     }
-    HttpRequest {
-        method: Method::Get,
-        url: BILLING_URL.to_owned(),
-        headers,
-        body: None,
-        timeout,
-    }
+    request
 }
 
-/// 200 → [`parse_billing`]; 401 → Auth; 403/429 → RateLimited; 5xx → Transient; anything else →
-/// Parse. `Retry-After` is read relative to `now`.
+/// [`api::body`] → [`parse_billing`].
 pub fn interpret(response: &HttpResponse, now: Timestamp) -> Result<GrokUsage, FetchError> {
-    match response.status {
-        200..=299 => parse_billing(&response.body),
-        401 => Err(FetchError::Auth { from: SOURCE }),
-        403 | 429 => Err(FetchError::RateLimited {
-            from: SOURCE,
-            retry_after: response.retry_after(now),
-        }),
-        500..=599 => Err(FetchError::Transient {
-            from: SOURCE,
-            detail: format!("HTTP {}", response.status),
-            retry_after: response.retry_after(now),
-        }),
-        status => Err(FetchError::Parse {
-            from: SOURCE,
-            detail: format!("HTTP {status}"),
-        }),
-    }
-}
-
-fn parse_error(detail: &str) -> FetchError {
-    FetchError::Parse {
-        from: SOURCE,
-        detail: detail.to_owned(),
-    }
-}
-
-/// A number, or a number in a string (protobuf-JSON writes 64-bit integers as strings).
-fn number(value: Option<&Value>) -> Option<f64> {
-    match value? {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().parse::<f64>().ok(),
-        _ => None,
-    }
-    .filter(|n| n.is_finite())
+    parse_billing(api::body(response, SOURCE, now)?)
 }
 
 /// A `{val}` amount in US cents as dollars: `{}` (protobuf's zero) is 0; not an object is `None`.
 fn dollars(value: Option<&Value>) -> Option<f64> {
     let object = value?.as_object()?;
-    Some(number(object.get("val")).unwrap_or(0.0) / 100.0)
+    Some(number_in(object, "val").unwrap_or(0.0) / 100.0)
 }
 
 /// The usage of an answer. Tolerant of unknown and missing fields; errors only when the body is
 /// not a JSON object or says nothing Lastdrop can show.
 pub fn parse_billing(body: &[u8]) -> Result<GrokUsage, FetchError> {
-    let value: Value = serde_json::from_slice(body).map_err(|_| parse_error("body is not JSON"))?;
-    let top = value
-        .as_object()
-        .ok_or_else(|| parse_error("body is not a JSON object"))?;
-    let config: &Map<String, Value> = top.get("config").and_then(Value::as_object).unwrap_or(top);
+    let top = api::object(body, SOURCE)?;
+    let config: &Map<String, Value> = top.get("config").and_then(Value::as_object).unwrap_or(&top);
     let period = config.get("currentPeriod").and_then(Value::as_object);
     let instant = |object: Option<&Map<String, Value>>, key: &str| {
         object.and_then(|o| o.get(key)).and_then(instant_of)
@@ -388,7 +320,7 @@ pub fn parse_billing(body: &[u8]) -> Result<GrokUsage, FetchError> {
                 Period::Monthly
             }
         });
-    let percent = number(config.get("creditUsagePercent"));
+    let percent = number_in(config, "creditUsagePercent");
     let pool = match (percent, kind) {
         (Some(p), kind) => Some((kind.unwrap_or(Period::Monthly), (p / 100.0).max(0.0))),
         // protobuf-JSON leaves a zero out: a current period without a percent is unused.
@@ -404,7 +336,7 @@ pub fn parse_billing(body: &[u8]) -> Result<GrokUsage, FetchError> {
     };
     let prepaid = dollars(config.get("prepaidBalance")).filter(|p| *p > 0.0);
     if pool.is_none() && on_demand.is_none() && prepaid.is_none() {
-        return Err(parse_error("no credit usage in the answer"));
+        return Err(FetchError::parse(SOURCE, "no credit usage in the answer"));
     }
     Ok(GrokUsage {
         pool,

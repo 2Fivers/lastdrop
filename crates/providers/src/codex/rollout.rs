@@ -155,7 +155,7 @@ fn usage_of(event: &RateLimitsEvent) -> Result<Option<CodexUsage>, ()> {
     let (primary, secondary, had_data) = if rl.get("primary_used_percent").is_some() {
         // ≤ 0.42: flat, no reset times.
         let flat = |used: &str, mins: &str| -> Option<CodexWindow> {
-            let used_percent = rl.get(used).and_then(super::number)?;
+            let used_percent = rl.get(used).and_then(crate::api::number)?;
             Some(CodexWindow {
                 used_percent,
                 window_minutes: rl.get(mins).and_then(super::minutes),

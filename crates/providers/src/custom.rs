@@ -18,9 +18,10 @@ use lastdrop_core::secret::SecretString;
 use serde_json::Value;
 
 use crate::account::AccountSource;
+use crate::api;
 use crate::claude::json::instant_of;
 use crate::error::FetchError;
-use crate::io::{HeaderValue, HttpRequest, HttpResponse, Method};
+use crate::io::{HttpRequest, HttpResponse};
 use crate::{FetchContext, Provider};
 
 /// Timeout of the request (capped by the fetch deadline).
@@ -74,35 +75,9 @@ impl Provider for CustomProvider {
                 detail: "not a described service".to_owned(),
             });
         };
-        let key = match ctx.secrets.get(credential) {
-            Ok(Some(key)) if !key.is_empty() => key,
-            Ok(_) => {
-                log::info!("{}: no API key stored", service.id);
-                return Err(FetchError::Auth { from: SOURCE });
-            }
-            Err(e) => {
-                log::warn!("{}: cannot read the stored key: {e}", service.id);
-                return Err(FetchError::Unavailable {
-                    detail: "the API key could not be read".to_owned(),
-                });
-            }
-        };
-        let timeout = TIMEOUT.min(ctx.remaining());
-        if timeout.is_zero() {
-            return Err(FetchError::Transient {
-                from: SOURCE,
-                detail: "timed out".to_owned(),
-                retry_after: None,
-            });
-        }
-        let response = ctx.http.request(&request(service, &key, timeout));
-        drop(key);
-        let result = response
-            .map_err(|e| FetchError::from_http(SOURCE, &e))
-            .and_then(|r| {
-                log::debug!("{}: HTTP {}", service.id, r.status);
-                interpret(&r, ctx.clock.now())
-            })
+        let key = api::stored_key(ctx, credential, SOURCE)?;
+        let result = api::send(ctx, SOURCE, TIMEOUT, move |t| request(service, &key, t))
+            .and_then(|r| interpret(&r, ctx.clock.now()))
             .and_then(|body| {
                 to_snapshot(
                     service,
@@ -129,61 +104,18 @@ impl Provider for CustomProvider {
 
 /// `GET url` with the key in the file's header (a secret header) and `Accept: application/json`.
 pub fn request(service: &CustomService, key: &SecretString, timeout: Duration) -> HttpRequest {
-    HttpRequest {
-        method: Method::Get,
-        url: service.url.clone(),
-        headers: vec![
-            (
-                service.key_header.clone(),
-                HeaderValue::Secret(SecretString::new(format!(
-                    "{}{}",
-                    service.key_prefix,
-                    key.expose()
-                ))),
-            ),
-            (
-                "Accept".to_owned(),
-                HeaderValue::Plain("application/json".to_owned()),
-            ),
-        ],
-        body: None,
-        timeout,
-    }
+    let value = SecretString::new(format!("{}{}", service.key_prefix, key.expose()));
+    api::get(&service.url, &service.key_header, value, timeout)
 }
 
-/// 200 → the body as JSON; 401 → Auth (the key is wrong: the API-key message); 403/429 →
-/// RateLimited; 5xx → Transient; anything else → Parse.
+/// The body as JSON ([`api::body`]; 401 is the API-key message).
 pub fn interpret(response: &HttpResponse, now: Timestamp) -> Result<Value, FetchError> {
-    match response.status {
-        200..=299 => serde_json::from_slice(&response.body).map_err(|_| FetchError::Parse {
-            from: SOURCE,
-            detail: "body is not JSON".to_owned(),
-        }),
-        401 => Err(FetchError::Auth { from: SOURCE }),
-        403 | 429 => Err(FetchError::RateLimited {
-            from: SOURCE,
-            retry_after: response.retry_after(now),
-        }),
-        500..=599 => Err(FetchError::Transient {
-            from: SOURCE,
-            detail: format!("HTTP {}", response.status),
-            retry_after: response.retry_after(now),
-        }),
-        status => Err(FetchError::Parse {
-            from: SOURCE,
-            detail: format!("HTTP {status}"),
-        }),
-    }
+    api::json(api::body(response, SOURCE, now)?, SOURCE)
 }
 
 /// The number at `pointer`: a JSON number, or a number in a string.
 fn number_at(body: &Value, pointer: &str) -> Option<f64> {
-    match body.pointer(pointer)? {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().parse::<f64>().ok(),
-        _ => None,
-    }
-    .filter(|n| n.is_finite())
+    api::number(body.pointer(pointer)?)
 }
 
 /// The meters and balances of an answer, by the file. Errors when none could be read.

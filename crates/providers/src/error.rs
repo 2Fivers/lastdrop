@@ -62,15 +62,28 @@ pub enum FetchError {
 }
 
 impl FetchError {
+    /// An answer of `from` that could not be understood; `detail` is short and secret-free.
+    pub fn parse(from: SourceKind, detail: impl Into<String>) -> FetchError {
+        FetchError::Parse {
+            from,
+            detail: detail.into(),
+        }
+    }
+
+    /// No answer of `from` in time.
+    pub fn timed_out(from: SourceKind) -> FetchError {
+        FetchError::Transient {
+            from,
+            detail: "timed out".to_owned(),
+            retry_after: None,
+        }
+    }
+
     /// Maps an HTTP transport error of `from`.
     pub fn from_http(from: SourceKind, error: &HttpError) -> FetchError {
         match error {
             HttpError::Unreachable => FetchError::Offline { from },
-            HttpError::Timeout => FetchError::Transient {
-                from,
-                detail: "timed out".to_owned(),
-                retry_after: None,
-            },
+            HttpError::Timeout => FetchError::timed_out(from),
             HttpError::Tls(_) | HttpError::TooLarge | HttpError::Other(_) => {
                 FetchError::Transient {
                     from,

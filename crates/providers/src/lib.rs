@@ -34,6 +34,7 @@
 
 pub mod account;
 pub mod antigravity;
+mod api;
 pub mod claude;
 pub mod codex;
 pub mod copilot;

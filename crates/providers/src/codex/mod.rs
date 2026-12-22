@@ -84,6 +84,7 @@ use lastdrop_core::settings::CodexOptions;
 use serde_json::Value;
 
 use crate::account::AccountSource;
+use crate::api::number;
 use crate::error::FetchError;
 use crate::fingerprint::{self, file_fingerprint, is_absent};
 use crate::io::TerminalCommand;
@@ -895,16 +896,6 @@ pub fn plan_name(raw: &str) -> Option<String> {
         })
         .collect();
     (!words.is_empty()).then(|| words.join(" "))
-}
-
-/// A number that may arrive as an integer, a float or a numeric string.
-pub(crate) fn number(v: &Value) -> Option<f64> {
-    match v {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().parse::<f64>().ok(),
-        _ => None,
-    }
-    .filter(|f| f.is_finite())
 }
 
 /// The credit balance in a `credits` object from either source. `keys` = (has credits,

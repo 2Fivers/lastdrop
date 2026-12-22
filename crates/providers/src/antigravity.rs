@@ -331,13 +331,6 @@ pub fn parse_version(line: &str) -> Option<(u32, u32, u32)> {
 
 // ---- The report ---------------------------------------------------------------------------------
 
-fn parse_error(detail: &str) -> FetchError {
-    FetchError::Parse {
-        from: SOURCE,
-        detail: detail.to_owned(),
-    }
-}
-
 /// The first of `keys` that `object` has as a string.
 fn text<'a>(object: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
     keys.iter()
@@ -396,12 +389,13 @@ pub fn parse_report(output: &str) -> Result<Vec<Bucket>, FetchError> {
     // agy may print a line before the JSON: read from the first `{`.
     let start = output
         .find('{')
-        .ok_or_else(|| parse_error("agy printed no JSON"))?;
-    let value: Value = serde_json::from_str(output[start..].trim_end())
-        .map_err(|_| parse_error("agy printed something other than its JSON report"))?;
+        .ok_or_else(|| FetchError::parse(SOURCE, "agy printed no JSON"))?;
+    let value: Value = serde_json::from_str(output[start..].trim_end()).map_err(|_| {
+        FetchError::parse(SOURCE, "agy printed something other than its JSON report")
+    })?;
     let top = value
         .as_object()
-        .ok_or_else(|| parse_error("agy's report is not a JSON object"))?;
+        .ok_or_else(|| FetchError::parse(SOURCE, "agy's report is not a JSON object"))?;
     if let Some(status) = text(top, &["status"])
         && !status.eq_ignore_ascii_case("SUCCESS")
     {
@@ -462,7 +456,7 @@ pub fn parse_report(output: &str) -> Result<Vec<Bucket>, FetchError> {
         }
     }
     if buckets.is_empty() {
-        return Err(parse_error("agy's report has no quota"));
+        return Err(FetchError::parse(SOURCE, "agy's report has no quota"));
     }
     Ok(buckets)
 }
