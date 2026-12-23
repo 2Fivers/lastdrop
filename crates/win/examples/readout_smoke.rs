@@ -400,14 +400,20 @@ fn check_input_and_uia(events: &Mutex<Vec<ReadoutEvent>>) {
                 let rows = e.FindAll(TreeScope_Children, &a.CreateTrueCondition()?)?;
                 let count = rows.Length()?;
                 let first_row = if count > 0 {
-                    rows.GetElement(0)?.CurrentName()?.to_string()
+                    String::from_utf16_lossy(&rows.GetElement(0)?.CurrentName()?)
                 } else {
                     String::new()
                 };
                 let invoke: IUIAutomationInvokePattern =
                     e.GetCurrentPatternAs(UIA_InvokePatternId)?;
                 invoke.Invoke()?;
-                Ok((name.to_string(), help.to_string(), kind.0, count, first_row))
+                Ok((
+                    String::from_utf16_lossy(&name),
+                    String::from_utf16_lossy(&help),
+                    kind.0,
+                    count,
+                    first_row,
+                ))
             },
         )
     };
