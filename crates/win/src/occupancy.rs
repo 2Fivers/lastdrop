@@ -276,7 +276,7 @@ fn measure(automation: &Automation, hwnd: isize) -> windows::core::Result<AppBut
             let e = found.GetElement(i)?;
             (e.CachedBoundingRectangle()?, e.CachedClassName()?)
         };
-        buttons.push((class.to_string(), rect));
+        buttons.push((String::from_utf16_lossy(&class), rect));
     }
     if tray_left.is_some() {
         return Ok(AppButtonExtents {

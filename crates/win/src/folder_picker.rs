@@ -16,7 +16,7 @@ use windows::Win32::UI::Shell::{
     FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
     IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
-use windows::core::{HRESULT, HSTRING, PCWSTR};
+use windows::core::{HSTRING, PCWSTR};
 
 /// Shows the folder picker, owned by `owner` (modal to it), titled `title`, opening in `start`
 /// when it exists. `Ok(None)` when the user cancels.
@@ -62,7 +62,7 @@ fn pick(
             }
         }
         if let Err(e) = dialog.Show(owner) {
-            if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+            if e.code() == ERROR_CANCELLED.to_hresult() {
                 return Ok(None);
             }
             return Err(e);

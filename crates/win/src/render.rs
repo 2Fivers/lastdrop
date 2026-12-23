@@ -211,7 +211,7 @@ impl RenderFactory {
 
 /// A point for Direct2D.
 fn v2(x: f32, y: f32) -> Vector2 {
-    Vector2 { X: x, Y: y }
+    Vector2 { x, y }
 }
 
 /// A straight ARGB colour as Direct2D's straight float colour (the render target premultiplies).

@@ -30,7 +30,7 @@ use windows::Win32::UI::Accessibility::{
     UiaRaiseAutomationEvent, UiaRect, UiaReturnRawElementProvider, UiaRootObjectId,
 };
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-use windows::core::{BOOL, Error, IUnknown, IUnknownImpl, Interface, Result, implement};
+use windows::core::{BOOL, ComObject, Error, IUnknown, IUnknownImpl, Result, implement};
 
 use crate::geom::Rect;
 
@@ -176,7 +176,7 @@ impl Root_Impl {
         }
         Ok(Row {
             index,
-            root: self.to_interface(),
+            root: self.to_object(),
             shared: Arc::clone(&self.shared),
         }
         .into())
@@ -303,7 +303,9 @@ impl IInvokeProvider_Impl for Root_Impl {
 )]
 struct Row {
     index: usize,
-    root: IRawElementProviderFragmentRoot,
+    /// The object rather than one of its interfaces: a COM object has to be `Send + Sync`, which
+    /// an interface pointer is not and `Root`'s own data is.
+    root: ComObject<Root>,
     shared: Arc<Shared>,
 }
 
@@ -366,7 +368,7 @@ impl IRawElementProviderSimple_Impl for Row_Impl {
 impl IRawElementProviderFragment_Impl for Row_Impl {
     fn Navigate(&self, direction: NavigateDirection) -> Result<IRawElementProviderFragment> {
         if direction == NavigateDirection_Parent {
-            self.root.cast()
+            Ok(self.root.to_interface())
         } else if direction == NavigateDirection_NextSibling {
             self.sibling(self.index + 1)
         } else if direction == NavigateDirection_PreviousSibling && self.index > 0 {
@@ -413,7 +415,7 @@ impl IRawElementProviderFragment_Impl for Row_Impl {
     }
 
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
-        Ok(self.root.clone())
+        Ok(self.root.to_interface())
     }
 }
 
