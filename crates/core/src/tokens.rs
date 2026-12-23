@@ -557,7 +557,7 @@ pub fn build(input: &TokensInput<'_>) -> TokensModel {
     let checked = input
         .prices
         .checked
-        .and_then(|d| d.to_zoned(tz.clone()).ok())
+        .and_then(|d| d.to_zoned_datetime(tz.clone()).ok())
         .map(|z| crate::grammar::time::day_month(z.timestamp(), locale))
         .unwrap_or_else(|| "–".to_owned());
     let note = text(
@@ -581,7 +581,7 @@ pub fn build(input: &TokensInput<'_>) -> TokensModel {
 
 /// The local day of `at` in `period`, 0 for its first.
 fn day_index(at: Timestamp, period: &Period, locale: &LocaleFormat) -> Option<usize> {
-    let date = at.to_zoned(locale.tz.clone()).date();
+    let date = at.to_zoned_datetime(locale.tz.clone()).date();
     let days = period.first_day.until(date).ok()?.get_days();
     usize::try_from(days).ok().filter(|&d| d < period.days)
 }

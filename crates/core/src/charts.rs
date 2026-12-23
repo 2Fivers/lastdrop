@@ -95,7 +95,7 @@ impl Period {
     /// The `range.days()` local days ending today.
     pub fn of(range: Range, now: Timestamp, tz: &TimeZone) -> Period {
         let days = range.days();
-        let today = now.to_zoned(tz.clone()).date();
+        let today = now.to_zoned_datetime(tz.clone()).date();
         let back = i64::try_from(days - 1).unwrap_or(0);
         let first_day = today.checked_sub(Span::new().days(back)).unwrap_or(today);
         let day = SignedDuration::from_hours(24);
@@ -144,7 +144,9 @@ impl Period {
 
 /// The first instant of `date` in `tz`.
 fn start_of(date: Date, tz: &TimeZone) -> Option<Timestamp> {
-    date.to_zoned(tz.clone()).ok().map(|z| z.timestamp())
+    date.to_zoned_datetime(tz.clone())
+        .ok()
+        .map(|z| z.timestamp())
 }
 
 /// One meter of the selected service, in the order it is charted.
@@ -525,7 +527,7 @@ fn spread(
     }
     let mut at = a.max(from);
     while at < b {
-        let local = at.to_zoned(tz.clone());
+        let local = at.to_zoned_datetime(tz.clone());
         let into =
             SignedDuration::from_secs(i64::from(local.minute()) * 60 + i64::from(local.second()))
                 + SignedDuration::from_nanos(i64::from(local.subsec_nanosecond()));
@@ -545,7 +547,7 @@ fn spread(
 
 /// Adds `used` to the local hour of `t`.
 fn add_to_hour(cells: &mut [[f64; 24]; 7], t: Timestamp, used: f64, tz: &TimeZone) {
-    let local = t.to_zoned(tz.clone());
+    let local = t.to_zoned_datetime(tz.clone());
     let day = usize::try_from(local.weekday().to_monday_zero_offset()).unwrap_or(0) % 7;
     let hour = usize::try_from(local.hour()).unwrap_or(0) % 24;
     cells[day][hour] += used;
@@ -629,7 +631,7 @@ pub(crate) fn shown_date(t: Timestamp, locale: &LocaleFormat) -> String {
 fn bucket_spans(period: &Period, input: &HistoryInput<'_>) -> Vec<String> {
     let locale = input.locale;
     let clock = |t: Timestamp| {
-        let z = t.to_zoned(locale.tz.clone());
+        let z = t.to_zoned_datetime(locale.tz.clone());
         hour_minute(z.hour(), z.minute(), locale, true)
     };
     (0..BUCKETS)

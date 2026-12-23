@@ -719,7 +719,7 @@ impl WindowLen {
             WindowLen::Fixed(len) => Some(len),
             WindowLen::CalendarMonth => {
                 let start = resets_at
-                    .to_zoned(TimeZone::UTC)
+                    .to_zoned_datetime(TimeZone::UTC)
                     .checked_sub(Span::new().months(1))
                     .ok()?;
                 Some(resets_at.duration_since(start.timestamp()))
@@ -734,7 +734,7 @@ impl WindowLen {
         match self {
             WindowLen::Fixed(len) => resets_at.checked_add(len).ok(),
             WindowLen::CalendarMonth => resets_at
-                .to_zoned(TimeZone::UTC)
+                .to_zoned_datetime(TimeZone::UTC)
                 .checked_add(Span::new().months(1))
                 .ok()
                 .map(|z| z.timestamp()),

@@ -47,7 +47,7 @@ fn at(month: i8, day: i8, hour: i8, minute: i8) -> Timestamp {
 fn at_s(month: i8, day: i8, hour: i8, minute: i8, second: i8, millis: i32) -> Timestamp {
     civil::date(2026, month, day)
         .at(hour, minute, second, millis * 1_000_000)
-        .to_zoned(local_tz())
+        .to_zoned_datetime(local_tz())
         .expect("valid local time")
         .timestamp()
 }

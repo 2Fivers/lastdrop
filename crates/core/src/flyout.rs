@@ -47,7 +47,7 @@ fn day_index(first: Date, days: usize, date: Date) -> Option<usize> {
 
 /// The first of the sparkline's local days (today − 13).
 fn first_spark_day(now: Timestamp, tz: &TimeZone) -> Date {
-    let today = now.to_zoned(tz.clone()).date();
+    let today = now.to_zoned_datetime(tz.clone()).date();
     today
         .checked_sub(Span::new().days(SPARK_DAYS_BEFORE_TODAY))
         .unwrap_or(today)
@@ -354,7 +354,7 @@ pub fn spark_values(
     let mut values = [None; SPARK_DAYS];
     let first = first_spark_day(now, tz);
     let start = first
-        .to_zoned(tz.clone())
+        .to_zoned_datetime(tz.clone())
         .map(|z| z.timestamp())
         .unwrap_or_else(|_| sub(now, SignedDuration::from_hours(24 * SPARK_DAYS as i64)));
     // One day more, for the reading before the first one of the first day.
@@ -379,7 +379,7 @@ pub(crate) fn daily_values(
     tz: &TimeZone,
 ) -> Vec<Option<f64>> {
     let mut values = vec![None; days];
-    let index = |t: Timestamp| day_index(first, days, t.to_zoned(tz.clone()).date());
+    let index = |t: Timestamp| day_index(first, days, t.to_zoned_datetime(tz.clone()).date());
     for sample in samples.iter().filter(|s| s.t >= start && s.t <= now) {
         if let Some(i) = index(sample.t) {
             values[i].get_or_insert(0.0);
@@ -1265,7 +1265,7 @@ mod tests {
     fn at(day: i8, hour: i8) -> Timestamp {
         jiff::civil::date(2026, 10, day)
             .at(hour, 0, 0, 0)
-            .to_zoned(zone())
+            .to_zoned_datetime(zone())
             .expect("valid")
             .timestamp()
     }

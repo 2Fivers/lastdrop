@@ -1328,7 +1328,7 @@ mod tests {
         store.compact(now);
         store.flush();
         assert!(retired.exists(), "younger than 90 days");
-        let old = std::time::SystemTime::from(now - days(100));
+        let old = std::time::SystemTime::try_from(now - days(100)).expect("in range");
         fs::File::options()
             .write(true)
             .open(&retired)

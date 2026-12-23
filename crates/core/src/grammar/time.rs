@@ -52,7 +52,7 @@ pub fn shown_age(now: Timestamp, last: Timestamp) -> SignedDuration {
 
 /// The local calendar date of `t` in the locale's time zone.
 fn local_date(t: Timestamp, locale: &LocaleFormat) -> Date {
-    t.to_zoned(locale.tz.clone()).date()
+    t.to_zoned_datetime(locale.tz.clone()).date()
 }
 
 /// Whole calendar days from the local date of `from` to the local date of `to`.
@@ -137,7 +137,7 @@ pub fn time_token(t: Timestamp, cx: &TextContext<'_>) -> String {
 /// The locale's short time of `t` (after `round_min`): `14:56`; with `ampm`, the 12-hour
 /// designator where the locale has one (`2:56 PM`), else without (`2:56`) (R§5.2).
 pub fn clock_time(t: Timestamp, locale: &LocaleFormat, ampm: bool) -> String {
-    let local = round_min(t).to_zoned(locale.tz.clone());
+    let local = round_min(t).to_zoned_datetime(locale.tz.clone());
     hour_minute(local.hour(), local.minute(), locale, ampm)
 }
 
@@ -402,7 +402,7 @@ mod tests {
     fn at(day: i8, hour: i8, minute: i8, second: i8) -> Timestamp {
         jiff::civil::date(2026, 10, day)
             .at(hour, minute, second, 0)
-            .to_zoned(tz())
+            .to_zoned_datetime(tz())
             .expect("valid")
             .timestamp()
     }
@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(card_time(at(12, 9, 0, 0), &cx(now, &gb)), "Mon 09:00");
         let nov1 = jiff::civil::date(2026, 11, 1)
             .at(0, 0, 0, 0)
-            .to_zoned(tz())
+            .to_zoned_datetime(tz())
             .expect("valid")
             .timestamp();
         assert_eq!(card_time(nov1, &cx(now, &gb)), "Sun 1 Nov");
