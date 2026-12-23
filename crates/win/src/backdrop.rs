@@ -135,7 +135,7 @@ pub fn set_theme(hwnd: HWND, dark: bool, backdrop: Backdrop) -> windows::core::R
 
 /// Moves and sizes the window (device px) without activating it.
 pub fn set_rect(hwnd: HWND, rect: Rect) {
-    if let Err(e) = set_pos(hwnd, Some(rect), SWP_NOACTIVATE | SWP_NOOWNERZORDER) {
+    if let Err(e) = set_pos(hwnd, Some(rect), SWP_NOACTIVATE) {
         log::warn!("backdrop: moving the window failed: {e}");
     }
 }
@@ -369,6 +369,11 @@ fn set_attribute<T: Copy>(
 }
 
 /// `SetWindowPos(HWND_TOPMOST, …)` to `rect` (or keeping position and size with `None`).
+///
+/// Always with `SWP_NOOWNERZORDER`. Without it Windows 11 at times returns success and leaves the
+/// window out of the topmost band, however often it is asked again (measured on build 26300, while
+/// it did so: 0 of 531 windows became topmost without the flag, 531 of 531 with it). These windows
+/// have no owner, so the flag changes nothing else.
 fn set_pos(
     hwnd: HWND,
     rect: Option<Rect>,
@@ -384,7 +389,7 @@ fn set_pos(
             r.top,
             r.width(),
             r.height(),
-            flags,
+            flags | SWP_NOOWNERZORDER,
         )
     }
 }

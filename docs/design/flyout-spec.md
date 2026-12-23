@@ -62,8 +62,9 @@ given. Nothing in `.slint` formats a number or a time.
 | Esc | hide |
 | Settings button, a usage-page link, sign-in action | hide after launching |
 
-- Opening: position, `SetWindowPos(HWND_TOPMOST, … SWP_SHOWWINDOW)`, `SetForegroundWindow` (allowed: our process just
-  received the click), force one full repaint (the spike's `repaint-tick`).
+- Opening: position, `SetWindowPos(HWND_TOPMOST, … SWP_SHOWWINDOW | SWP_NOOWNERZORDER)` (without the last flag Windows
+  11 at times leaves the window out of the topmost band), `SetForegroundWindow` (allowed: our process just received the
+  click), force one full repaint (the spike's `repaint-tick`).
 - **Toggle debounce**: a click on the tray icon while open first deactivates (hides) the flyout, then delivers the
   click. Ignore an "open" that arrives within 300 ms of a hide caused by deactivation, so the click closes it.
 - No entrance animation in M1 (software renderer; measure before adding a 12 px slide-up of 167 ms).
