@@ -111,7 +111,7 @@ fn local(day: i8, hour: i8, minute: i8) -> Timestamp {
     let (month, day) = if day <= 0 { (9, 30 + day) } else { (10, day) };
     civil::date(2026, month, day)
         .at(hour, minute, 0, 0)
-        .to_zoned(zone())
+        .to_zoned_datetime(zone())
         .map(|z| z.timestamp())
         .unwrap_or(Timestamp::UNIX_EPOCH)
 }

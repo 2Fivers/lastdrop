@@ -30,7 +30,7 @@ fn zone() -> TimeZone {
 fn at(month: i8, day: i8, hour: i8, minute: i8) -> Timestamp {
     civil::date(2026, month, day)
         .at(hour, minute, 0, 0)
-        .to_zoned(zone())
+        .to_zoned_datetime(zone())
         .expect("valid local time")
         .timestamp()
 }

@@ -7,7 +7,7 @@ members = ["crates/core", "crates/providers", "crates/win", "crates/app"]
 exclude = ["spikes"]
 
 [workspace.package]
-version = "0.2.6"
+version = "0.2.7"
 edition = "2024"
 rust-version = "1.99"
 authors = ["2Fivers"]
@@ -51,13 +51,13 @@ serde_json = "=1.0.157"
 toml = { version = "=1.2.3", default-features = false, features = ["std", "serde", "parse"] }
 # Time. `core` only needs instants, durations and caller-supplied time zones; the binary adds
 # the system time zone and the bundled tzdb on Windows (crates/app/Cargo.toml).
-jiff = { version = "=0.2.46", default-features = false, features = ["std", "serde", "perf-inline"] }
+jiff = { version = "=1.1.1", default-features = false, features = ["std", "serde", "perf-inline"] }
 
 # HTTP: blocking, no async runtime, TLS through SChannel (native-tls) with the system roots.
 # The feature must be `native-tls`: ureq 3.4 compiles its native-tls connector only under that
 # name, and `native-tls-no-default` alone panics on the first https:// request. It also brings
 # Mozilla's roots (webpki-root-certs), which UreqHttp never selects (RootCerts::PlatformVerifier).
-ureq = { version = "=3.5.2", default-features = false, features = ["native-tls"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["native-tls"] }
 
 # Decoders for bodies in Claude Desktop's Chromium HTTP cache (content codings and the cache's own
 # zstd), all pure Rust: no C toolchain, nothing that runs outside safe code we can audit.
@@ -68,7 +68,7 @@ flate2 = { version = "=1.1.11", default-features = false, features = ["rust_back
 
 # Fast byte search for the session-log readers (tokens-spec §4); already in the tree through
 # other crates.
-memchr = { version = "=2.8.3" }
+memchr = { version = "=2.8.4" }
 
 # Errors and logging (our own tiny file logger lives in crates/app/src/logger.rs).
 thiserror = "=2.0.21"

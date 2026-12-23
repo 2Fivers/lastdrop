@@ -443,7 +443,7 @@ pub(super) mod tests {
     fn now() -> Timestamp {
         civil::date(2026, 10, 10)
             .at(12, 42, 0, 0)
-            .to_zoned(zone())
+            .to_zoned_datetime(zone())
             .expect("valid local time")
             .timestamp()
     }

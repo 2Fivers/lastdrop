@@ -1003,7 +1003,7 @@ pub fn on_minute_tick(app: &App) {
             pause_ended = true;
         }
         st.history.trim_memory(now);
-        let today = now.to_zoned(st.locale.tz.clone()).date();
+        let today = now.to_zoned_datetime(st.locale.tz.clone()).date();
         if app.rt.last_compact.get() != Some(today) {
             app.rt.last_compact.set(Some(today));
             // Queued behind the appends so far; the writer thread runs it.
@@ -1023,7 +1023,7 @@ pub fn on_minute_tick(app: &App) {
 /// The next minute tick: the next local minute boundary after `now` in `tz`, plus
 /// `MINUTE_TICK_OFFSET` (250 ms) (R§12).
 pub fn next_minute_tick(now: Timestamp, tz: &TimeZone) -> Timestamp {
-    let zoned = now.to_zoned(tz.clone());
+    let zoned = now.to_zoned_datetime(tz.clone());
     let into_minute = SignedDuration::new(i64::from(zoned.second()), zoned.subsec_nanosecond());
     let offset = SignedDuration::try_from(MINUTE_TICK_OFFSET).unwrap_or(SignedDuration::ZERO);
     now.checked_sub(into_minute)
