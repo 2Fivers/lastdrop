@@ -698,7 +698,7 @@ A tooltip-style card over the readout or the tray icon; the readout's legend.
   `DWMWA_USE_IMMERSIVE_DARK_MODE` from the taskbar theme. Slint background transparent, `DwmExtendFrameIntoClientArea`
   with −1 margins, as in the spike.
 - **It never takes activation**: show it with `ShowWindow(hwnd, SW_SHOWNOACTIVATE)` + `SetWindowPos(HWND_TOPMOST, …,
-  SWP_NOACTIVATE)` on the raw HWND (the spike's bench path), never with an activating show; hide with `SW_HIDE`.
+  SWP_NOACTIVATE | SWP_NOOWNERZORDER)` on the raw HWND (the spike's bench path), never with an activating show; hide with `SW_HIDE`.
   Test: `GetForegroundWindow()` is unchanged after the card appears (an activation would also close an open flyout).
 - Width **320**; height = content; padding 12 on all sides (inner width 296).
 - Placement: horizontally centred on the readout (or tray icon), clamped 12 px inside the monitor's work area;
