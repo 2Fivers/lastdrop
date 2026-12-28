@@ -10,8 +10,9 @@ Lastdrop runs on Windows 11, for one Windows user at a time. It needs no adminis
 winget install lastdrop
 ```
 
-The package is `2Fivers.Lastdrop`. It is on its way into winget, so if winget does not find it
-yet, install by hand.
+The package is `2Fivers.Lastdrop`. A new version can reach winget a little later than the
+[releases](https://github.com/2Fivers/lastdrop/releases/latest); Lastdrop's own update check
+offers it in the meantime.
 
 ### By hand
 
