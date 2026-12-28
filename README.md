@@ -68,8 +68,7 @@ The screenshots show the app's built-in demo data, not a real account.
 
 ## Install
 
-- **winget:** `winget install lastdrop` (the package is `2Fivers.Lastdrop`; it is on its way
-  into winget).
+- **winget:** `winget install lastdrop` (the package is `2Fivers.Lastdrop`).
 - **By hand:** download `Lastdrop-Setup.exe` from the
   [latest release](https://github.com/2Fivers/lastdrop/releases/latest) and run it. It installs
   for the current Windows user, no administrator rights needed, and updates itself from the same
