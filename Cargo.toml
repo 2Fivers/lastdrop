@@ -64,7 +64,7 @@ ureq = { version = "=3.6.1", default-features = false, features = ["native-tls"]
 # ruzstd's default `hash` feature verifies zstd content checksums.
 ruzstd = { version = "=0.9.1" }
 brotli-decompressor = { version = "=6.4.2", default-features = false, features = ["std"] }
-flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+flate2 = { version = "=1.2.0", default-features = false, features = ["rust_backend"] }
 
 # Fast byte search for the session-log readers (tokens-spec §4); already in the tree through
 # other crates.
